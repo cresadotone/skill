@@ -44,6 +44,10 @@ For a new protected Site, ship reserves the slug in pending status with no uploa
 
 Privacy flags set HTML crawler/referrer metadata and profile listing; they are not access controls. Password/restricted verification checks owner metadata and access policy, not gated live bytes. Ship reports the returned expiry; existing account-owned Sites can still have a TTL.
 
+## Account-less copies
+
+Ship needs an API key: it passes `--require-auth` to `publish.sh`, so it never makes an account-less Site. Before publishing it looks for unexpired account-less copies of the same page in `~/.cresaone/anonymous-sites.json` and the local state files, matched by source path, page fingerprint (the HTML without the managed block) or title. Each match prints a warning naming the copy and the account Site, and the report lists them under `anonymousCopies` (`ship_result.anonymous_copies=`). Share only the account Site. To keep a copy instead, run `bash scripts/publish.sh --claim {slug}`; with no saved claim secret, let it expire.
+
 ## Dry runs
 
 Dry runs stage and render locally without reading credentials, resolving slugs, renaming Sites, or calling the network. They report action as unresolved until a real run.

@@ -126,6 +126,12 @@ class ShipTests(unittest.TestCase):
                     "SHIP_TEST_ROOT":str(self.root), "CRESAONE_API_KEY":"csk_offline_fixture",
                     "CRESAONE_SITE_PASSWORD":"fixture-password"}
         self.env.pop("CRESAONE_DRIVE_TOKEN", None)
+        self.registry = self.root / "home/anonymous-sites.json"
+        self.env["CRESAONE_ANON_REGISTRY"] = str(self.registry)
+
+    def write_registry(self, **sites):
+        self.registry.parent.mkdir(parents=True, exist_ok=True)
+        self.registry.write_text(json.dumps({"version": 1, "sites": sites}))
 
     def run_ship(self, *extra, expected=0):
         (self.root / "state.json").write_text(json.dumps(self.state))
@@ -138,6 +144,45 @@ class ShipTests(unittest.TestCase):
         self.state = json.loads((self.root / "state.json").read_text())
         self.events = [json.loads(line) for line in (self.root / "events.jsonl").read_text().splitlines()] if (self.root / "events.jsonl").exists() else []
         return result
+
+    def test_publish_is_told_to_require_auth(self):
+        self.run_ship()
+        upload = next(e for e in self.events if e["kind"] == "upload")
+        self.assertIn("--require-auth", upload["args"])
+
+    def test_warns_about_live_anonymous_copy_of_same_page(self):
+        stripped = subprocess.run(["sed", "/<!-- cresa-one:meta:start -->/,/<!-- cresa-one:meta:end -->/d",
+                                   str(self.site / "index.html")], capture_output=True, check=True).stdout
+        import hashlib
+        self.write_registry(**{
+            "rapid-oasis-l5g0": {"siteUrl": "https://rapid-oasis-l5g0.cresa.one", "claimToken": "tok",
+                                 "expiresAt": "2999-01-01T00:00:00.000Z", "title": "Something else",
+                                 "pageFingerprint": hashlib.sha256(stripped).hexdigest()},
+            "old-copy-a1b2": {"siteUrl": "https://old-copy-a1b2.cresa.one", "claimToken": "tok",
+                              "expiresAt": "2000-01-01T00:00:00.000Z", "title": "Demo"},
+            "demo-site": {"siteUrl": "https://demo-site.cresa.one", "claimToken": "tok", "title": "Demo"},
+        })
+        result = self.run_ship()
+        report = json.loads(result.stdout)
+        self.assertEqual([c["slug"] for c in report["anonymousCopies"]], ["rapid-oasis-l5g0"])
+        self.assertEqual(report["anonymousCopies"][0]["matchedBy"], ["page content"])
+        self.assertIn("account-less copy of this page is live at https://rapid-oasis-l5g0.cresa.one", result.stderr)
+        self.assertIn("Share only the account Site at https://demo-site.cresa.one/", result.stderr)
+        self.assertIn("publish.sh --claim rapid-oasis-l5g0", result.stderr)
+        self.assertIn("ship_result.anonymous_copies=https://rapid-oasis-l5g0.cresa.one", result.stderr)
+        self.assertNotIn("tok", result.stdout + result.stderr, "claim secrets must not be printed")
+
+    def test_title_match_without_token_says_let_it_expire(self):
+        self.write_registry(**{"bright-anchor-a1b2": {"siteUrl": "https://bright-anchor-a1b2.cresa.one",
+                                                       "expiresAt": "2999-01-01T00:00:00.000Z", "title": "demo"}})
+        result = self.run_ship("--dry-run")
+        self.assertEqual(json.loads(result.stdout)["anonymousCopies"][0]["matchedBy"], ["title"])
+        self.assertIn("no saved claim token; let it expire", result.stderr)
+
+    def test_no_registry_means_no_warning(self):
+        result = self.run_ship()
+        self.assertEqual(json.loads(result.stdout)["anonymousCopies"], [])
+        self.assertNotIn("account-less copy", result.stderr)
 
     def test_dry_run_is_offline_even_with_key_and_rename(self):
         result = self.run_ship("--dry-run","--rename-from","old-site")

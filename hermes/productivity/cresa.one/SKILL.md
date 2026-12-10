@@ -14,7 +14,7 @@ description: >
   to "password protect this site", "make this site private", "share this
   site with only certain people", "collect emails before viewing", "who viewed
   my site", "roll back my site", or "act on viewer comments".
-version: 1.28.0
+version: 1.29.0
 author: cresa.one
 license: MIT
 prerequisites:
@@ -650,7 +650,7 @@ bash "${HERMES_SKILL_DIR}/scripts/site-health.sh" {slug} --json --range 30d
 bash "${HERMES_SKILL_DIR}/scripts/site-health.sh" https://example.com/ --slug {slug}   # custom domain
 ```
 
-Read-only. Public checks need no key: HTTP status and timing, TLS validity and certificate expiry (with `openssl`), and whether an access gate is shown. With an account key it also checks publish status, finalized version or pending upload, expiry, access policy against the public response, title and share image, and analytics including recent 404 paths. Each line is `OK`, `WARN`, `FAIL`, or `SKIP`; exit 2 means a check failed. Report failures with their fix, and change nothing unless the user asks.
+Read-only. Public checks need no key: HTTP status and timing, TLS validity and certificate expiry (with `openssl`), and whether an access gate is shown. With an account key it also checks publish status, finalized version or pending upload, expiry, access policy against the public response, title and share image, and analytics including recent 404 paths. It reads local claim records (the registry and `.cresaone/state.json`): the `claim` check warns when an account-less Site with a saved claim secret expires within 24 hours and fails once it has expired, and `claimable` lists other saved account-less Sites expiring within 24 hours. Both print the `publish.sh --claim {slug}` command and never print secrets. Each line is `OK`, `WARN`, `FAIL`, or `SKIP`; exit 2 means a check failed. Report failures with their fix, and change nothing unless the user asks.
 
 ## Client attribution
 
@@ -687,7 +687,7 @@ Never commit credentials or local state files (`~/.cresaone/credentials`, `.cres
 
 To obtain an API key for account-owned publishing:
 
-Signing in does not claim existing anonymous Sites or change their expiry. Claiming is a separate authenticated `POST` to the returned `claimUrl` with `{"claimToken":"..."}` before expiry; the claim URL is an API endpoint, not a browser sign-in link.
+Signing in does not claim existing anonymous Sites or change their expiry. Claiming is a separate authenticated `POST` to the returned `claimUrl` with `{"claimToken":"..."}` before expiry; the claim URL is an API endpoint, not a browser sign-in link. Run `bash "${HERMES_SKILL_DIR}/scripts/publish.sh" --claim {slug}` after saving the key: it uses the saved claim token, or trades the saved publisher session for a fresh one.
 
 1. Ask the user for their email address.
 2. Request a one-time sign-in code:
@@ -715,7 +715,7 @@ mkdir -p ~/.cresaone && echo "{API_KEY}" > ~/.cresaone/credentials && chmod 600 
 
 ## State file
 
-After every site create/update, the script writes to `.cresaone/state.json` in the working directory:
+After every site create/update, the script merges an entry into `.cresaone/state.json` in the working directory. An update keeps the fields it did not change, so an anonymous update never drops the claim token it used:
 
 ```json
 {
@@ -723,16 +723,28 @@ After every site create/update, the script writes to `.cresaone/state.json` in t
     "bright-anchor-v7w4": {
       "siteUrl": "https://bright-anchor-v7w4.cresa.one/",
       "claimToken": "abc123",
-      "claimUrl": "https://cresa.one/claim?slug=bright-anchor-v7w4&token=abc123",
+      "claimUrl": "https://cresa.one/api/v1/publish/bright-anchor-v7w4/claim",
+      "publisherSession": "pst_...",
+      "publisherSessionExpiresAt": "2026-02-18T01:00:00.000Z",
       "expiresAt": "2026-02-18T01:00:00.000Z"
     }
   }
 }
 ```
 
+Account-less publishes are also recorded in a per-user registry, `~/.cresaone/anonymous-sites.json` (mode 600; override with `CRESAONE_ANON_REGISTRY`), with the claim secrets, title, source path and a page fingerprint. The registry survives a new working directory, so `publish.sh --claim`, the ship copy warning and the health `claim` check can find a Site published from somewhere else. A successful claim removes the secrets from both files.
+
 Before creating or updating sites, you may check this file to find prior slugs.
-Treat `.cresaone/state.json` as internal cache only.
-Never present this local file path as a URL, and never use it as source of truth for auth mode, expiry, or claim URL.
+Treat `.cresaone/state.json` and the registry as internal cache only.
+Never present these local file paths as URLs, and never use them as source of truth for auth mode, expiry, or claim URL.
+
+### Account-less Site guard
+
+When no API key loads but a `cresaone_credentials.txt` key file sits in the working directory or `/mnt/project`, `publish.sh` stops instead of making an account-less Site. Save the key to `~/.cresaone/credentials` and run again, or pass `--anonymous` when a temporary Site is what you want. `--require-auth` stops whenever no key loads; `ship.sh` always passes it, so a ship never creates an account-less Site.
+
+### Claiming later
+
+`publish.sh --claim {slug}` needs a key. It uses `--claim-token`, then the state file, then the registry. With no saved token it calls `POST /api/v1/publish/{slug}/claim-token` with the saved `publisherSession`, which returns a fresh token while the session lasts (24 hours, or the Site's expiry if sooner). The fresh token replaces the old one. After the session ends, a lost token cannot be replaced; let the copy expire.
 
 ## What to tell the user
 
@@ -744,7 +756,7 @@ For published sites:
 - Read and follow `publish_result.*` lines from script stderr to determine auth mode.
 - Use `publish_result.expires_at` for the exact returned expiry. `persistence=expires_at` means an expiry was returned; `permanent` means an authenticated Site has no expiry. When `persistence=unknown`, report the missing expiry information instead of inferring a deadline or permanence. Metadata-only updates report these fields from the freshly fetched Site details.
 - When `publish_result.auth_mode=authenticated`: tell the user the Site is saved to their account. Report the returned expiry when `persistence=expires_at`; describe it as permanent only when `persistence=permanent`. No claim URL is needed.
-- When `publish_result.auth_mode=anonymous`: report the returned Site expiry; 24 hours is the default, not an override of an explicit TTL. Share the claim URL (if `publish_result.claim_url` is non-empty and starts with `https://`) so they can keep it permanently. Warn that claim tokens are only returned once and cannot be recovered.
+- When `publish_result.auth_mode=anonymous`: report the returned Site expiry; 24 hours is the default, not an override of an explicit TTL. Share the claim URL (if `publish_result.claim_url` is non-empty and starts with `https://`) so they can keep it permanently. Claim tokens are returned once; the saved publisher session can replace a lost one within 24 hours. Tell them to run `publish.sh --claim {slug}` once signed in.
 - Never tell the user to inspect `.cresaone/state.json` for claim URLs or auth status.
 
 For access, recipient links, and webhooks:
@@ -769,6 +781,9 @@ Run `bash "${HERMES_SKILL_DIR}/scripts/ship.sh" --help`. Main flags: `--slug`, `
 | ---------------------- | -------------------------------------------- |
 | `--slug {slug}`        | Update an existing site instead of creating |
 | `--claim-token {token}`| Override claim token for anonymous updates    |
+| `--claim {slug}`       | Claim an account-less Site into the signed-in account (saved token, or a fresh one from the saved publisher session) |
+| `--anonymous`          | Allow an account-less publish even when a key file is nearby |
+| `--require-auth`       | Stop unless an API key loads (ship.sh always passes this) |
 | `--title {text}`       | Viewer title (non-HTML sites)             |
 | `--description {text}` | Viewer description                            |
 | `--og-image-path {path}` | Viewer/Open Graph image path, e.g. `/og.png` |
@@ -833,6 +848,7 @@ On a connection that can make changes, some actions still pause until a person a
 - creating, changing, revealing, or rolling a webhook or its secret
 - changing which Site a custom domain serves
 - Drive share tokens and Drive file batches
+- reissuing a claim token for an account-less Site
 - creating, revealing, or rolling API keys; setting service variables; storage cleanup
 
 Publishing, reading, gate branding, adding or verifying a domain, and webhook test events run without approval. A paused run returns an `approvalUrl`: the user opens it in their own browser, or answers the client's approval prompt, and then the agent calls `approve`. An agent can never approve on the user's behalf. `rollback` reverts only Site status changes and version rollbacks.

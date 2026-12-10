@@ -96,7 +96,7 @@ curl -sS -X POST "$API/webhooks" -H "$AUTH" -H "content-type: application/json" 
 
 - Rename: `bash {core}/scripts/publish.sh --slug {old} --rename-to {new}`. The old URL returns 404 at once and can be claimed by someone else; say so first. If the HTML embeds its own URL, use `ship.sh --rename-from {old}` instead.
 - Status: `curl -sS -X POST "$API/publish/{slug}/status" -H "$AUTH" -H "content-type: application/json" -d '{"status":"archived"}'`. Values: `published`, `pending`, `archived`, `disabled`.
-- Claim an anonymous Site before it expires: POST `{"claimToken":"..."}` with the account key to the `claimUrl` the create step returned.
+- Claim an anonymous Site before it expires: `bash {core}/scripts/publish.sh --claim {slug}` with the account key. It uses the saved claim token, or trades the saved publisher session (24 hours) for a fresh one through `POST /api/v1/publish/{slug}/claim-token`.
 - Delete: `curl -sS -X DELETE "$API/publish/{slug}" -H "$AUTH"`. This cannot be undone. Get explicit confirmation naming the slug first.
 
 ## Stuck uploads

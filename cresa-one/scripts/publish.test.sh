@@ -104,7 +104,25 @@ case "$url" in
     if [[ -n "${MOCK_EXPECT_TTL:-}" ]]; then
       printf '%s' "$data" | jq -e --argjson ttl "$MOCK_EXPECT_TTL" 'has("ttlSeconds") and .ttlSeconds == $ttl' >/dev/null || exit 71
     fi
-    emit_json "{\"slug\":\"$slug\",\"siteUrl\":\"https://$slug.mock.test\",\"status\":\"pending\",\"expiresAt\":\"${MOCK_EXPIRES_AT:-}\",\"upload\":{\"versionId\":\"ver_1\",\"finalizeUrl\":\"https://mock.test/finalize\",\"uploads\":[{\"path\":\"index.html\",\"url\":\"https://upload.test/index.html\",\"headers\":{}}],\"skipped\":[]}}"
+    emit_json "{\"slug\":\"$slug\",\"siteUrl\":\"https://$slug.mock.test\",\"status\":\"pending\",\"expiresAt\":\"${MOCK_EXPIRES_AT:-}\",\"upload\":{\"versionId\":\"ver_1\",\"finalizeUrl\":\"https://mock.test/finalize\",\"uploads\":[{\"path\":\"index.html\",\"url\":\"https://upload.test/index.html\",\"headers\":{}}],\"skipped\":[]}}" |
+      jq --arg ct "${MOCK_CLAIM_TOKEN:-}" --arg ps "${MOCK_PUBLISHER_SESSION:-}" \
+        'if $ct == "" then . else .claimToken = $ct | .claimUrl = "https://mock.test/api/v1/publish/\(.slug)/claim" end
+         | if $ps == "" then . else .publisherSession = $ps | .publisherSessionExpiresAt = "2030-01-01T00:00:00.000Z" end'
+    ;;
+  *'/api/v1/publish/random-name-a1b2/claim-token')
+    printf '%s' "$data" | jq -e --arg ps "${MOCK_PUBLISHER_SESSION:-}" '.publisherSession == $ps' >/dev/null ||
+      { emit_json '{"error":"forbidden","message":"Invalid publisher session."}'; exit 0; }
+    emit_json '{"slug":"random-name-a1b2","claimToken":"fresh-claim","claimUrl":"https://mock.test/api/v1/publish/random-name-a1b2/claim","expiresAt":"2030-01-01T00:00:00.000Z"}'
+    ;;
+  *'/api/v1/publish/random-name-a1b2/claim')
+    printf '%s' "$data" | jq -e --arg ct "${MOCK_EXPECT_CLAIM_TOKEN:-}" '.claimToken == $ct' >/dev/null ||
+      { emit_json '{"error":"forbidden","message":"Invalid claimToken."}'; exit 0; }
+    emit_json '{"success":true,"slug":"random-name-a1b2","siteUrl":"https://random-name-a1b2.mock.test","expiresAt":null}'
+    ;;
+  *'/api/v1/publish/random-name-a1b2')
+    # Anonymous updates must carry the saved claim token; the real API answers 403 otherwise.
+    printf '%s' "$data" | jq -e --arg ct "${MOCK_EXPECT_CLAIM_TOKEN:-}" '.claimToken == $ct' >/dev/null || exit 72
+    emit_json '{"slug":"random-name-a1b2","siteUrl":"https://random-name-a1b2.mock.test","status":"published","expiresAt":"2030-01-01T00:00:00.000Z","upload":{"versionId":"ver_2","finalizeUrl":"https://mock.test/finalize","uploads":[{"path":"index.html","url":"https://upload.test/index.html","headers":{}}],"skipped":[]}}'
     ;;
   *'/api/v1/publish/demo')
     if [[ "$method" == GET ]]; then
@@ -185,6 +203,7 @@ run_publish() {
       MOCK_RETRY_AFTER="${MOCK_RETRY_AFTER:-}" \
       MOCK_EXPIRES_AT="${MOCK_EXPIRES_AT:-}" \
       MOCK_EXPECT_TTL="${MOCK_EXPECT_TTL:-}" \
+      CRESAONE_ANON_REGISTRY="$TEST_ROOT/home/anonymous-sites.json" \
       "$PUBLISH_SH" --base-url https://mock.test --allow-noncresaone-base-url "$@"
   )
 }
@@ -197,6 +216,7 @@ run_publish_noauth() {
       MOCK_SITE_DIR="$TEST_ROOT/site" \
       MOCK_EXPIRES_AT="${MOCK_EXPIRES_AT:-}" \
       MOCK_EXPECT_TTL="${MOCK_EXPECT_TTL:-}" \
+      CRESAONE_ANON_REGISTRY="$TEST_ROOT/home/anonymous-sites.json" \
       "$PUBLISH_SH" --base-url https://mock.test "$@"
   )
 }
@@ -334,6 +354,93 @@ assert_contains "$TEST_ROOT/stderr" "publish_result.persistence=unknown"
 MOCK_EXPECT_TTL=null assert_status 0 run_publish --metadata-only --slug demo --ttl null
 assert_contains "$TEST_ROOT/stderr" "publish_result.persistence=permanent"
 grep -Fxq 'publish_result.expires_at=' "$TEST_ROOT/stderr" || fail "cleared TTL did not report an empty expiry"
+
+# Account-less publish -> update -> claim. The update response carries no claim
+# token, so the helper must keep the saved one; claiming then succeeds with it.
+claim_flow() {
+  local dir="$TEST_ROOT/anon-site"
+  rm -rf "${dir:?}" "${TEST_ROOT:?}/home"
+  mkdir -p "$dir"
+  printf '<html><head><title>Anon Page</title></head><body>v1</body></html>\n' > "$dir/index.html"
+  (
+    cd "$dir"
+    PATH="$TEST_ROOT/bin:$PATH" CRESAONE_API_KEY="" MOCK_SITE_DIR="$dir" \
+      MOCK_CLAIM_TOKEN="first-claim" MOCK_PUBLISHER_SESSION="${1:-}" MOCK_EXPIRES_AT="2030-01-01T00:00:00.000Z" \
+      CRESAONE_ANON_REGISTRY="$TEST_ROOT/home/anonymous-sites.json" \
+      "$PUBLISH_SH" . --base-url https://mock.test --no-verify
+  ) >"$TEST_ROOT/stdout" 2>"$TEST_ROOT/stderr" || { cat "$TEST_ROOT/stderr" >&2; fail "anonymous create failed"; }
+  assert_contains "$TEST_ROOT/stderr" "claim it later with: publish.sh --claim random-name-a1b2"
+  printf '<html><head><title>Anon Page</title></head><body>v2</body></html>\n' > "$dir/index.html"
+  (
+    cd "$dir"
+    PATH="$TEST_ROOT/bin:$PATH" CRESAONE_API_KEY="" MOCK_SITE_DIR="$dir" MOCK_EXPECT_CLAIM_TOKEN="first-claim" \
+      CRESAONE_ANON_REGISTRY="$TEST_ROOT/home/anonymous-sites.json" \
+      "$PUBLISH_SH" . --slug random-name-a1b2 --base-url https://mock.test --no-verify
+  ) >"$TEST_ROOT/stdout" 2>"$TEST_ROOT/stderr" || { cat "$TEST_ROOT/stderr" >&2; fail "anonymous update failed"; }
+  jq -e '.publishes["random-name-a1b2"] | .claimToken == "first-claim" and (.claimUrl | endswith("/claim"))' \
+    "$dir/.cresaone/state.json" >/dev/null || fail "update dropped the claim token from state"
+  jq -e '.sites["random-name-a1b2"] | .claimToken == "first-claim" and .title == "Anon Page" and (.pageFingerprint | length == 64)' \
+    "$TEST_ROOT/home/anonymous-sites.json" >/dev/null || fail "registry did not keep the claim token, title and fingerprint"
+}
+
+claim_flow
+(
+  cd "$TEST_ROOT/anon-site"
+  PATH="$TEST_ROOT/bin:$PATH" CRESAONE_API_KEY="test-key" MOCK_EXPECT_CLAIM_TOKEN="first-claim" \
+    CRESAONE_ANON_REGISTRY="$TEST_ROOT/home/anonymous-sites.json" \
+    "$PUBLISH_SH" --claim random-name-a1b2 --base-url https://mock.test --allow-noncresaone-base-url
+) >"$TEST_ROOT/stdout" 2>"$TEST_ROOT/stderr" || { cat "$TEST_ROOT/stderr" >&2; fail "claim with the saved token failed"; }
+assert_contains "$TEST_ROOT/stderr" "publish_result.action=claim"
+assert_contains "$TEST_ROOT/stdout" "https://random-name-a1b2.mock.test"
+jq -e '.publishes["random-name-a1b2"] | has("claimToken") | not' "$TEST_ROOT/anon-site/.cresaone/state.json" >/dev/null \
+  || fail "claim left the used token in state"
+jq -e '.sites["random-name-a1b2"] == null' "$TEST_ROOT/home/anonymous-sites.json" >/dev/null \
+  || fail "claim left the Site in the registry"
+
+# Lost token, saved publisher session: --claim reissues a token, then claims.
+claim_flow "pst_session"
+jq 'del(.publishes["random-name-a1b2"].claimToken)' "$TEST_ROOT/anon-site/.cresaone/state.json" > "$TEST_ROOT/s.json"
+mv "$TEST_ROOT/s.json" "$TEST_ROOT/anon-site/.cresaone/state.json"
+jq 'del(.sites["random-name-a1b2"].claimToken)' "$TEST_ROOT/home/anonymous-sites.json" > "$TEST_ROOT/r.json"
+mv "$TEST_ROOT/r.json" "$TEST_ROOT/home/anonymous-sites.json"
+(
+  cd "$TEST_ROOT/anon-site"
+  PATH="$TEST_ROOT/bin:$PATH" CRESAONE_API_KEY="test-key" MOCK_PUBLISHER_SESSION="pst_session" MOCK_EXPECT_CLAIM_TOKEN="fresh-claim" \
+    CRESAONE_ANON_REGISTRY="$TEST_ROOT/home/anonymous-sites.json" \
+    "$PUBLISH_SH" --claim random-name-a1b2 --base-url https://mock.test --allow-noncresaone-base-url
+) >"$TEST_ROOT/stdout" 2>"$TEST_ROOT/stderr" || { cat "$TEST_ROOT/stderr" >&2; fail "claim through a reissued token failed"; }
+assert_contains "$TEST_ROOT/stderr" "issued a fresh claim token from the saved publisher session"
+
+# Nothing saved: say so plainly instead of sending an empty token.
+(
+  cd "$TEST_ROOT/anon-site"
+  PATH="$TEST_ROOT/bin:$PATH" CRESAONE_API_KEY="test-key" CRESAONE_ANON_REGISTRY="$TEST_ROOT/home/none.json" \
+    "$PUBLISH_SH" --claim other-site --base-url https://mock.test --allow-noncresaone-base-url
+) >"$TEST_ROOT/stdout" 2>"$TEST_ROOT/stderr" && fail "claim without any saved secret should fail"
+assert_contains "$TEST_ROOT/stderr" "no saved claim token or publisher session for other-site"
+
+# A key file that publish.sh does not read blocks an accidental account-less publish.
+mkdir -p "$TEST_ROOT/keyed-site"
+printf '<h1>keyed</h1>\n' > "$TEST_ROOT/keyed-site/index.html"
+printf 'csk_unloaded\n' > "$TEST_ROOT/keyed-site/cresaone_credentials.txt"
+(
+  cd "$TEST_ROOT/keyed-site"
+  PATH="$TEST_ROOT/bin:$PATH" CRESAONE_API_KEY="" CRESAONE_ANON_REGISTRY="$TEST_ROOT/home/k.json" \
+    "$PUBLISH_SH" . --base-url https://mock.test --no-verify
+) >"$TEST_ROOT/stdout" 2>"$TEST_ROOT/stderr" && fail "publish ignored an unloaded key file"
+assert_contains "$TEST_ROOT/stderr" "found a cresa.one key at ./cresaone_credentials.txt"
+(
+  cd "$TEST_ROOT/keyed-site"
+  PATH="$TEST_ROOT/bin:$PATH" CRESAONE_API_KEY="" CRESAONE_ANON_REGISTRY="$TEST_ROOT/home/k.json" MOCK_BODY_LOG="$TEST_ROOT/keyed-bodies" \
+    "$PUBLISH_SH" . --anonymous --base-url https://mock.test --no-verify
+) >"$TEST_ROOT/stdout" 2>"$TEST_ROOT/stderr" || { cat "$TEST_ROOT/stderr" >&2; fail "--anonymous did not override the key-file guard"; }
+jq -se 'map(.files // []) | add | map(.path) | index("cresaone_credentials.txt") == null' "$TEST_ROOT/keyed-bodies" >/dev/null \
+  || fail "the key file was uploaded"
+(
+  cd "$TEST_ROOT/keyed-site"
+  PATH="$TEST_ROOT/bin:$PATH" CRESAONE_API_KEY="" "$PUBLISH_SH" . --require-auth --base-url https://mock.test
+) >"$TEST_ROOT/stdout" 2>"$TEST_ROOT/stderr" && fail "--require-auth published account-less"
+assert_contains "$TEST_ROOT/stderr" "refusing to publish an account-less Site (--require-auth)"
 
 retry_case() {
   local sequence="$1" expected_status="$2" expected_attempts="$3"

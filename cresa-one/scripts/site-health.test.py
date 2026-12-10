@@ -166,6 +166,46 @@ class SiteHealthTests(unittest.TestCase):
         for name in ["http", "status", "version", "expiry"]:
             self.assertEqual(checks[name]["status"], "fail", name)
 
+    def write_claims(self, sites, state=None):
+        reg = self.root / "home/.cresaone/anonymous-sites.json"
+        reg.parent.mkdir(parents=True, exist_ok=True)
+        reg.write_text(json.dumps({"version": 1, "sites": sites}))
+        if state is not None:
+            (self.root / ".cresaone").mkdir(exist_ok=True)
+            (self.root / ".cresaone/state.json").write_text(json.dumps({"publishes": state}))
+
+    def test_claim_check_warns_before_account_less_site_expires(self):
+        self.write_claims({"market-rent": {"claimToken": "tok_secret", "expiresAt": iso(timedelta(hours=3))},
+                           "other-site": {"publisherSession": "pst_secret", "expiresAt": iso(timedelta(hours=5, minutes=30))},
+                           "later-site": {"claimToken": "tok2", "expiresAt": iso(timedelta(days=3))}})
+        self.state["site_code"] = 404
+        report, checks = self.run_health()
+        self.assertEqual(checks["claim"]["status"], "warn")
+        self.assertIn("saved claim token can still claim it", checks["claim"]["detail"])
+        self.assertIn("publish.sh --claim market-rent", checks["claim"]["detail"])
+        self.assertEqual(checks["status"]["status"], "warn")
+        self.assertIn("account-less", checks["status"]["detail"])
+        self.assertEqual(checks["claimable"]["status"], "warn")
+        self.assertIn("other-site (5h)", checks["claimable"]["detail"])
+        self.assertNotIn("later-site", checks["claimable"]["detail"])
+        for secret in ["tok_secret", "pst_secret", "tok2"]:
+            self.assertNotIn(secret, json.dumps(report), "claim secrets must never appear in the report")
+
+    def test_claim_check_reads_project_state_and_fails_after_expiry(self):
+        self.write_claims({}, state={"market-rent": {"claimToken": "tok", "expiresAt": iso(timedelta(hours=-1))}})
+        report, checks = self.run_health(expected=2)
+        self.assertEqual(checks["claim"]["status"], "fail")
+        self.assertIn("can no longer claim it", checks["claim"]["detail"])
+
+    def test_claim_check_ok_far_from_expiry_and_absent_without_secrets(self):
+        self.write_claims({"market-rent": {"claimToken": "tok", "expiresAt": iso(timedelta(days=2))}})
+        _, checks = self.run_health()
+        self.assertEqual(checks["claim"]["status"], "ok")
+        self.write_claims({"market-rent": {"expiresAt": iso(timedelta(hours=1))}})
+        _, checks = self.run_health()
+        self.assertNotIn("claim", checks)
+        self.assertNotIn("claimable", checks)
+
     def test_without_key_only_public_checks_run(self):
         self.env.pop("CRESAONE_API_KEY")
         report, checks = self.run_health()

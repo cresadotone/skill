@@ -339,6 +339,72 @@ else
   note "no index.html at the Site root; skipping head metadata and OG (raw-file Site)"
 fi
 
+# ---------------------------------------------------------------- 6b. account-less copies
+# An earlier account-less publish of this page keeps serving until it expires,
+# so people can keep sharing the wrong link. Find it from local records only
+# (the per-user registry publish.sh keeps, plus project state) and say where the
+# account copy lives. Matches: same source path, same page bytes outside the
+# managed metadata block, or the same title.
+ANON_COPIES="$(py - "$TARGET" "$STAGE" "$SLUG" "$TITLE" "${CRESAONE_ANON_REGISTRY:-$HOME/.cresaone/anonymous-sites.json}" <<'ANON_PY'
+import hashlib, json, re, sys
+from datetime import datetime, timezone
+from pathlib import Path
+target, stage, slug, title, registry = sys.argv[1:]
+target = Path(target).resolve()
+def strip_block(data):
+    # Same lines sed '/start/,/end/d' removes in publish.sh, so hashes agree.
+    out, inside = [], False
+    for line in data.splitlines(keepends=True):
+        if inside:
+            if b"<!-- cresa-one:meta:end -->" in line: inside = False
+            continue
+        if b"<!-- cresa-one:meta:start -->" in line:
+            inside = True
+            continue
+        out.append(line)
+    return b"".join(out)
+def fingerprint(path):
+    try: return hashlib.sha256(strip_block(Path(path).read_bytes())).hexdigest()
+    except OSError: return ""
+def page_title(path):
+    try: m = re.search(r"<title>([^<]*)</title>", Path(path).read_text(errors="replace"))
+    except OSError: return ""
+    return m.group(1).strip() if m else ""
+source_index = target / "index.html" if target.is_dir() else target
+prints = {fingerprint(source_index), fingerprint(Path(stage) / "index.html")} - {""}
+titles = {t.strip().lower() for t in (title, page_title(source_index)) if t.strip()}
+entries = {}
+try: entries.update(json.loads(Path(registry).read_text()).get("sites", {}))
+except (OSError, ValueError): pass
+for state in {Path(".cresaone/state.json").resolve(), (target if target.is_dir() else target.parent) / ".cresaone/state.json"}:
+    try:
+        for s, e in json.loads(state.read_text()).get("publishes", {}).items():
+            if e.get("claimToken") or e.get("publisherSession"):
+                entries[s] = {**e, **entries.get(s, {})}
+    except (OSError, ValueError): pass
+now = datetime.now(timezone.utc)
+found = []
+for s, e in sorted(entries.items()):
+    if s == slug or not isinstance(e, dict): continue
+    exp = e.get("expiresAt") or ""
+    try:
+        if exp and datetime.fromisoformat(exp.replace("Z", "+00:00")) <= now: continue
+    except ValueError: pass
+    by = []
+    if e.get("sourcePath") and Path(e["sourcePath"]).resolve() in {target, source_index}: by.append("source path")
+    if e.get("pageFingerprint") and e["pageFingerprint"] in prints: by.append("page content")
+    if e.get("title") and e["title"].strip().lower() in titles: by.append("title")
+    if by:
+        found.append({"slug": s, "siteUrl": e.get("siteUrl") or f"https://{s}.cresa.one/", "expiresAt": exp or None,
+                      "matchedBy": by, "claimable": bool(e.get("claimToken") or e.get("publisherSession"))})
+print(json.dumps(found))
+ANON_PY
+)" || ANON_COPIES="[]"
+printf '%s' "$ANON_COPIES" | jq -e 'type == "array"' >/dev/null 2>&1 || ANON_COPIES="[]"
+printf '%s' "$ANON_COPIES" | jq -r --arg url "$SITE_URL" '.[] |
+  "ship: warning: an account-less copy of this page is live at \(.siteUrl) (\(if .expiresAt then "expires " + .expiresAt else "expiry unknown" end); matched by \(.matchedBy | join(", "))). Share only the account Site at \($url)." +
+  (if .claimable then " To keep the copy instead: bash scripts/publish.sh --claim \(.slug)" else " It has no saved claim token; let it expire." end)' >&2
+
 # ---------------------------------------------------------------- 7. tags
 if [[ -z "$TAGS" && -n "$KEYWORDS" ]]; then
   TAGS="$(jq -cn --arg k "$KEYWORDS" '[$k | split(",")[] | ascii_downcase | gsub("^\\s+|\\s+$";"") | gsub("[^a-z0-9]+";"-") | gsub("^-|-$";"") | select(length>0) | .[0:32]] | unique | .[0:8]')"
@@ -367,7 +433,8 @@ deliver() {
 ACTION="resolve-on-publish"
 if [[ "$DRY_RUN" -eq 1 ]]; then
   REPORT="$(jq -n --arg slug "$SLUG" --arg url "$SITE_URL" --arg action "$ACTION" --arg og "$OG_SOURCE" --arg privacy "$PRIVACY" --arg access "${ACCESS:-unchanged}" --argjson tags "${TAGS:-[]}" \
-    '{dryRun:true, slug:$slug, url:$url, action:$action, og:$og, privacy:$privacy, access:$access, tags:$tags}')"
+    --argjson anon "$ANON_COPIES" \
+    '{dryRun:true, slug:$slug, url:$url, action:$action, og:$og, privacy:$privacy, access:$access, tags:$tags, anonymousCopies:$anon}')"
   deliver "$REPORT"
   echo "$REPORT"
   note "dry-run complete; staged files copied to $OUT_DIR. Nothing was published."
@@ -453,7 +520,9 @@ if [[ "$NO_OG" -eq 1 && ( "$ACTION" == update || "$RESERVED" == 1 ) ]]; then
 fi
 
 # ---------------------------------------------------------------- 9. publish
-PUB_ARGS=("$STAGE" --slug "$SLUG" --title "$TITLE" --description "$DESCRIPTION" --client "$CLIENT")
+# --require-auth: if the key were lost on the way, publish.sh must fail rather
+# than create an account-less Site that expires and needs a claim token.
+PUB_ARGS=("$STAGE" --slug "$SLUG" --title "$TITLE" --description "$DESCRIPTION" --client "$CLIENT" --require-auth)
 [[ "$ACTION" == create && "$RESERVED" == 0 ]] && PUB_ARGS+=(--create)
 [[ -n "$OG_PATH" ]] && PUB_ARGS+=(--og-image-path "$OG_PATH")
 [[ -n "$TAGS" ]] && PUB_ARGS+=(--tags "$TAGS")
@@ -507,7 +576,8 @@ FAIL_JSON="$(printf '%s\n' "${FAILS[@]:-}" | jq -R . | jq -cs 'map(select(length
 REPORT="$(jq -n --arg slug "$SLUG" --arg url "$SITE_URL" --arg action "$ACTION" --arg og "$OG_SOURCE" --arg privacy "$PRIVACY" \
   --arg access "$FINAL_MODE" --argjson listed "$LISTED" --argjson site "$SITE_JSON" \
   --arg title "$TITLE" --arg description "$DESCRIPTION" --argjson failures "$FAIL_JSON" --arg out "$OUT_DIR" \
-  '{ok:($failures|length==0),slug:$slug,url:$url,action:$action,title:$title,description:$description,tags:$site.tags,og:$og,privacy:$privacy,access:$access,listedOnProfile:$listed,expiresAt:$site.expiresAt,persistence:(if ($site|has("expiresAt")|not) then "unknown" elif $site.expiresAt==null then "permanent" else "expires_at" end),deliverables:$out,failures:$failures}')"
+  --argjson anon "$ANON_COPIES" \
+  '{anonymousCopies:$anon,ok:($failures|length==0),slug:$slug,url:$url,action:$action,title:$title,description:$description,tags:$site.tags,og:$og,privacy:$privacy,access:$access,listedOnProfile:$listed,expiresAt:$site.expiresAt,persistence:(if ($site|has("expiresAt")|not) then "unknown" elif $site.expiresAt==null then "permanent" else "expires_at" end),deliverables:$out,failures:$failures}')"
 deliver "$REPORT"
 echo "$REPORT"
 {
@@ -520,6 +590,7 @@ echo "$REPORT"
   echo "ship_result.deliverables=$OUT_DIR"
   echo "ship_result.persistence=$(printf '%s' "$REPORT" | jq -r .persistence)"
   echo "ship_result.expires_at=$(printf '%s' "$REPORT" | jq -r '.expiresAt // empty')"
+  echo "ship_result.anonymous_copies=$(printf '%s' "$ANON_COPIES" | jq -r 'map(.siteUrl) | join(",")')"
 } >&2
 if [[ "${#FAILS[@]}" -gt 0 ]]; then
   printf 'ship: FAILED check: %s\n' "${FAILS[@]}" >&2

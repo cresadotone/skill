@@ -2,7 +2,8 @@
 # site-health.sh - read-only health check for one cresa.one Site.
 #
 # Public checks (no key needed): HTTP reachability, TLS validity and certificate
-# expiry, access-gate detection, and the share image. Owner checks (account API
+# expiry, access-gate detection, and the share image. Local check (no key):
+# account-less Sites near expiry that still have a saved claim token. Owner checks (account API
 # key): publish status, finalize/pending-upload state, expiry, access policy,
 # metadata consistency, and recent analytics including 404 paths.
 #
@@ -226,6 +227,18 @@ else
   fi
 fi
 
+# ---------------------------------------------------------------- local claim secrets
+# publish.sh keeps claim tokens and publisher sessions for account-less Sites in
+# a per-user registry and in the project's .cresaone/state.json. Read both, so a
+# Site that is about to expire is claimed while the secret still works.
+ANON_REGISTRY="${CRESAONE_ANON_REGISTRY:-$HOME/.cresaone/anonymous-sites.json}"
+read_json_file() { if [[ -s "$1" ]] && "$JQ_BIN" -e 'type == "object"' "$1" >/dev/null 2>&1; then cat "$1"; else echo '{}'; fi; }
+LOCAL_CLAIMS="$( { read_json_file "$ANON_REGISTRY"; read_json_file ".cresaone/state.json"; } | "$JQ_BIN" -cs '
+  ((.[1].publishes // {}) | with_entries(select(.value | type == "object" and (.claimToken or .publisherSession)))) as $state
+  | ((.[0].sites // {}) | with_entries(select(.value | type == "object" and (.claimToken or .publisherSession)))) as $reg
+  | reduce ($state + $reg | keys[]) as $k ({}; .[$k] = (($state[$k] // {}) + ($reg[$k] // {})))')"
+LOCAL_CLAIM="$(printf '%s' "$LOCAL_CLAIMS" | "$JQ_BIN" -c --arg s "$SLUG" '.[$s] // empty')"
+
 # ---------------------------------------------------------------- owner checks
 SITE_JSON="{}"
 ACCESS_MODE=""
@@ -289,6 +302,8 @@ else
     fi
     if [[ "${#meta_notes[@]}" -eq 0 ]]; then add_check metadata ok "title and share image set"
     else add_check metadata warn "$(IFS=';'; echo "${meta_notes[*]}" | sed 's/;/; /g')"; fi
+  elif [[ "$API_CODE" == 404 && -n "$LOCAL_CLAIM" ]]; then
+    add_check status warn "Site $SLUG is account-less, so it is not in this account yet; see the claim check"
   elif [[ "$API_CODE" == 404 ]]; then
     add_check status fail "Site $SLUG was not found in this account"
   elif [[ "$API_CODE" == 401 || "$API_CODE" == 403 ]]; then
@@ -341,6 +356,34 @@ else
       add_check analytics skip "analytics unavailable (HTTP $API_CODE) $(api_error)"
     fi
   fi
+fi
+
+# ---------------------------------------------------------------- claim check
+claim_kind() { printf '%s' "$1" | "$JQ_BIN" -r 'if .claimToken then "claim token" else "publisher session" end'; }
+if [[ -n "$LOCAL_CLAIM" ]]; then
+  kind="$(claim_kind "$LOCAL_CLAIM")"
+  claim_exp="$(printf '%s' "$LOCAL_CLAIM" | "$JQ_BIN" -r '.expiresAt // empty')"
+  claim_cmd="claim it now: bash scripts/publish.sh --claim $SLUG"
+  if [[ -z "$claim_exp" ]]; then
+    add_check claim warn "account-less Site with a saved $kind; expiry unknown; $claim_cmd"
+  else
+    left="$(seconds_until "$claim_exp")"
+    if [[ -z "$left" ]]; then add_check claim warn "account-less Site with a saved $kind; expires at $claim_exp; $claim_cmd"
+    elif [[ "$left" -le 0 ]]; then add_check claim fail "account-less Site expired at $claim_exp; the saved $kind can no longer claim it"
+    elif [[ "$left" -le "$EXPIRY_WARN_SECONDS" ]]; then add_check claim warn "account-less Site expires in $(human_duration "$left") ($claim_exp) and a saved $kind can still claim it; $claim_cmd"
+    else add_check claim ok "account-less Site; the saved $kind can claim it until $claim_exp"; fi
+  fi
+fi
+soon=()
+while IFS=$'\t' read -r other_slug other_exp; do
+  [[ -n "$other_slug" && "$other_slug" != "$SLUG" && -n "$other_exp" ]] || continue
+  left="$(seconds_until "$other_exp")"
+  [[ -n "$left" && "$left" -gt 0 && "$left" -le "$EXPIRY_WARN_SECONDS" ]] || continue
+  soon+=("$other_slug ($(human_duration "$left"))")
+done < <(printf '%s' "$LOCAL_CLAIMS" | "$JQ_BIN" -r 'to_entries[] | [.key, (.value.expiresAt // "")] | @tsv')
+if [[ "${#soon[@]}" -gt 0 ]]; then
+  noun="Sites"; verb="expire"; [[ "${#soon[@]}" -eq 1 ]] && { noun="Site"; verb="expires"; }
+  add_check claimable warn "${#soon[@]} other account-less $noun with a saved claim secret $verb within 24h: $(IFS=';'; echo "${soon[*]}" | sed 's/;/, /g'); claim each with bash scripts/publish.sh --claim <slug>"
 fi
 
 # ---------------------------------------------------------------- public share image

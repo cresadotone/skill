@@ -29,6 +29,12 @@ VERIFY_LIMIT=50
 RENAME_TO=""
 CHECK_SLUG=""
 SUGGEST_SLUG=0
+CLAIM_SLUG=""
+ALLOW_ANONYMOUS=0
+REQUIRE_AUTH=0
+# Per-user list of account-less Sites with their claim secrets. It lives outside
+# the project so a project's .cresaone/state.json can never be the only copy.
+ANON_REGISTRY="${CRESAONE_ANON_REGISTRY:-$HOME/.cresaone/anonymous-sites.json}"
 
 usage() {
   cat <<'USAGE'
@@ -40,6 +46,10 @@ Options:
   --create                Create a new Site; with --slug, claim that slug
                           (authenticated only; fails when taken or invalid)
   --claim-token <token>   Claim token for anonymous updates
+  --claim <slug>          Claim an account-less Site into your account with its saved
+                          claim token, or a fresh one from the saved publisher session
+  --anonymous             Publish account-less even though a key file was found
+  --require-auth          Fail instead of publishing account-less when no key loads
   --title <text>          Viewer title
   --description <text>    Viewer description
   --og-image-path <path>  Viewer/Open Graph image path (for example /og.png)
@@ -122,6 +132,9 @@ while [[ $# -gt 0 ]]; do
     --rename-to)     require_flag_value "$1" "${2:-}"; RENAME_TO="$2"; shift 2 ;;
     --check-slug)    require_flag_value "$1" "${2:-}"; CHECK_SLUG="$2"; shift 2 ;;
     --suggest-slug)  SUGGEST_SLUG=1; shift ;;
+    --claim)         require_flag_value "$1" "${2:-}"; CLAIM_SLUG="$2"; shift 2 ;;
+    --anonymous)     ALLOW_ANONYMOUS=1; shift ;;
+    --require-auth)  REQUIRE_AUTH=1; shift ;;
     --ttl)          require_flag_value "$1" "${2:-}"; TTL="$2"; shift 2 ;;
     --client)       require_flag_value "$1" "${2:-}"; CLIENT="$2"; shift 2 ;;
     --tags)         require_flag_value "$1" "${2:-}"; TAGS="$2"; shift 2 ;;
@@ -141,7 +154,9 @@ action_count=0
 [[ -n "$RENAME_TO" ]] && action_count=$((action_count + 1))
 [[ -n "$CHECK_SLUG" ]] && action_count=$((action_count + 1))
 [[ "$SUGGEST_SLUG" -eq 1 ]] && action_count=$((action_count + 1))
-[[ "$action_count" -le 1 ]] || die "choose only one of --metadata-only, --rename-to, --check-slug, or --suggest-slug"
+[[ -n "$CLAIM_SLUG" ]] && action_count=$((action_count + 1))
+[[ "$action_count" -le 1 ]] || die "choose only one of --metadata-only, --rename-to, --check-slug, --suggest-slug, or --claim"
+[[ "$ALLOW_ANONYMOUS" -eq 0 || "$REQUIRE_AUTH" -eq 0 ]] || die "--anonymous cannot be combined with --require-auth"
 
 if [[ "$CREATE" -eq 1 ]]; then
   [[ "$action_count" -eq 0 ]] || die "--create cannot be combined with --metadata-only, --rename-to, --check-slug, or --suggest-slug"
@@ -149,7 +164,12 @@ if [[ "$CREATE" -eq 1 ]]; then
   [[ -z "$CLAIM_TOKEN" ]] || die "--create cannot be combined with --claim-token"
 fi
 
-if [[ -n "$RENAME_TO" ]]; then
+if [[ -n "$CLAIM_SLUG" ]]; then
+  [[ -z "$TARGET" ]] || die "--claim does not accept a local file-or-dir argument"
+  [[ -z "$SLUG" ]] || die "--claim takes the slug directly; drop --slug"
+  [[ -z "$FROM_DRIVE" ]] || die "--claim cannot be combined with --from-drive"
+  [[ -z "$TITLE$DESCRIPTION$OG_IMAGE_PATH$TTL$TAGS$SPA_MODE" ]] || die "--claim cannot be combined with publish or metadata mutation flags"
+elif [[ -n "$RENAME_TO" ]]; then
   [[ -n "$SLUG" ]] || die "--rename-to requires --slug <old-slug>"
   [[ -z "$TARGET" ]] || die "--rename-to does not accept a local file-or-dir argument"
   [[ -z "$FROM_DRIVE" ]] || die "--rename-to cannot be combined with --from-drive"
@@ -179,6 +199,26 @@ fi
 BASE_URL="${BASE_URL%/}"
 STATE_DIR=".cresaone"
 STATE_FILE="$STATE_DIR/state.json"
+
+# Keys that ship.sh and other agents read but this script does not. If one exists,
+# publishing account-less is almost always a mistake: the Site expires, and its
+# claim token becomes the only way to keep it.
+unloaded_key_file() {
+  local candidate
+  for candidate in "./cresaone_credentials.txt" "/mnt/project/cresaone_credentials.txt"; do
+    if [[ -s "$candidate" ]]; then printf '%s\n' "$candidate"; return 0; fi
+  done
+  return 1
+}
+
+if [[ -z "$API_KEY" ]]; then
+  if [[ "$REQUIRE_AUTH" -eq 1 ]]; then
+    die "no API key loaded; refusing to publish an account-less Site (--require-auth). Set CRESAONE_API_KEY or ~/.cresaone/credentials"
+  fi
+  if [[ "$ALLOW_ANONYMOUS" -eq 0 ]] && found_key=$(unloaded_key_file); then
+    die "found a cresa.one key at $found_key, but publish.sh reads only CRESAONE_API_KEY and ~/.cresaone/credentials. Export the key or use ship.sh; pass --anonymous to publish account-less anyway"
+  fi
+fi
 
 # Safety guard: avoid accidentally sending bearer auth to arbitrary endpoints.
 if [[ -n "$API_KEY" && "$BASE_URL" != "https://cresa.one" && "$ALLOW_NON_CRESAONE_BASE_URL" -ne 1 ]]; then
@@ -211,6 +251,92 @@ save_state_json() {
   printf '%s\n' "$state_json" | "$JQ_BIN" '.' > "$tmp"
   mv "$tmp" "$STATE_FILE"
 }
+
+registry_json() {
+  if [[ -s "$ANON_REGISTRY" ]] && "$JQ_BIN" -e '.sites | type == "object"' "$ANON_REGISTRY" >/dev/null 2>&1; then
+    cat "$ANON_REGISTRY"
+  else
+    printf '{"version":1,"sites":{}}\n'
+  fi
+}
+
+save_registry_json() {
+  local dir tmp
+  dir=$(dirname "$ANON_REGISTRY")
+  mkdir -p "$dir"
+  tmp=$(umask 077; mktemp "$dir/anonymous-sites.json.XXXXXX")
+  printf '%s\n' "$1" | "$JQ_BIN" '.' > "$tmp"
+  chmod 600 "$tmp" 2>/dev/null || true
+  mv "$tmp" "$ANON_REGISTRY"
+}
+
+# Merge fields into one registry entry; never drops fields the update omits.
+registry_merge() {
+  local slug="$1" entry="$2" reg
+  reg=$(registry_json | "$JQ_BIN" --arg s "$slug" --argjson e "$entry" '.sites[$s] = ((.sites[$s] // {}) + $e)')
+  save_registry_json "$reg"
+}
+
+registry_remove() {
+  local slug="$1" reg
+  [[ -f "$ANON_REGISTRY" ]] || return 0
+  reg=$(registry_json | "$JQ_BIN" --arg s "$slug" 'del(.sites[$s])')
+  save_registry_json "$reg"
+}
+
+registry_field() {
+  registry_json | "$JQ_BIN" -r --arg s "$1" --arg f "$2" '.sites[$s][$f] // empty'
+}
+
+if [[ -n "$CLAIM_SLUG" ]]; then
+  require_owner_auth "--claim"
+  claim_slug=$(printf '%s' "$CLAIM_SLUG" | tr '[:upper:]' '[:lower:]')
+  token="$CLAIM_TOKEN"
+  if [[ -z "$token" && -f "$STATE_FILE" ]]; then
+    token=$("$JQ_BIN" -r --arg s "$claim_slug" '.publishes[$s].claimToken // empty' "$STATE_FILE" 2>/dev/null || true)
+  fi
+  [[ -n "$token" ]] || token=$(registry_field "$claim_slug" claimToken)
+  if [[ -z "$token" ]]; then
+    session=$(registry_field "$claim_slug" publisherSession)
+    [[ -n "$session" ]] || die "no saved claim token or publisher session for $claim_slug; claim tokens are returned only once"
+    body=$("$JQ_BIN" -n --arg p "$session" '{publisherSession:$p}')
+    response=$(curl -sS -X POST "$BASE_URL/api/v1/publish/$claim_slug/claim-token" \
+      -H "authorization: Bearer $API_KEY" \
+      -H "content-type: application/json" \
+      -d "$body")
+    if printf '%s' "$response" | "$JQ_BIN" -e '.error' >/dev/null 2>&1; then
+      die "claim token reissue failed: $(api_error_message "$response" "unexpected response")"
+    fi
+    token=$(printf '%s' "$response" | "$JQ_BIN" -r '.claimToken // empty')
+    [[ -n "$token" ]] || die "claim token reissue returned no token"
+    echo "issued a fresh claim token from the saved publisher session" >&2
+  fi
+  body=$("$JQ_BIN" -n --arg t "$token" '{claimToken:$t}')
+  response=$(curl -sS -X POST "$BASE_URL/api/v1/publish/$claim_slug/claim" \
+    -H "authorization: Bearer $API_KEY" \
+    -H "content-type: application/json" \
+    -d "$body")
+  if printf '%s' "$response" | "$JQ_BIN" -e '.error' >/dev/null 2>&1; then
+    die "claim failed: $(api_error_message "$response" "unexpected response")"
+  fi
+  claimed_url=$(printf '%s' "$response" | "$JQ_BIN" -r '.siteUrl // empty')
+  if [[ -f "$STATE_FILE" ]]; then
+    state=$("$JQ_BIN" --arg s "$claim_slug" \
+      'if .publishes[$s] then .publishes[$s] |= (del(.claimToken, .claimUrl, .publisherSession, .publisherSessionExpiresAt, .expiresAt)) else . end' "$STATE_FILE")
+    save_state_json "$state"
+  fi
+  registry_remove "$claim_slug"
+  printf '%s\n' "$claimed_url"
+  echo "claimed $claim_slug into your account; it no longer expires" >&2
+  echo "publish_result.site_url=$claimed_url" >&2
+  echo "publish_result.slug=$claim_slug" >&2
+  echo "publish_result.action=claim" >&2
+  echo "publish_result.auth_mode=authenticated" >&2
+  echo "publish_result.api_key_source=$API_KEY_SOURCE" >&2
+  echo "publish_result.persistence=permanent" >&2
+  echo "publish_result.expires_at=" >&2
+  exit 0
+fi
 
 if [[ -n "$CHECK_SLUG" ]]; then
   require_owner_auth "--check-slug"
@@ -614,6 +740,8 @@ elif [[ -d "$TARGET" ]]; then
     [[ "$(basename "$rel")" == ".DS_Store" ]] && continue
     # Local state and claim tokens stay here; only the Site Data manifest ships.
     [[ "$rel" == .cresaone/* && "$rel" != ".cresaone/data.json" ]] && continue
+    # A key file beside the Site must never become a public URL.
+    [[ "$(basename "$rel")" == "cresaone_credentials.txt" ]] && continue
     sz=$(wc -c < "$f" | tr -d ' ')
     ct=$(guess_content_type "$f")
     h=$(compute_sha256 "$f")
@@ -887,13 +1015,47 @@ entry=$("$JQ_BIN" -n --arg s "$SITE_URL" '{siteUrl: $s}')
 RESPONSE_CLAIM_TOKEN=$(echo "$RESPONSE" | "$JQ_BIN" -r '.claimToken // empty')
 RESPONSE_CLAIM_URL=$(echo "$RESPONSE" | "$JQ_BIN" -r '.claimUrl // empty')
 RESPONSE_EXPIRES=$(echo "$RESPONSE" | "$JQ_BIN" -r '.expiresAt // empty')
+RESPONSE_PUBLISHER_SESSION=$(echo "$RESPONSE" | "$JQ_BIN" -r '.publisherSession // empty')
+RESPONSE_PUBLISHER_SESSION_EXPIRES=$(echo "$RESPONSE" | "$JQ_BIN" -r '.publisherSessionExpiresAt // empty')
+
+# Updates do not return the claim token again. Keep the one this run used, so
+# an update never leaves the Site unclaimable.
+if [[ -z "$RESPONSE_CLAIM_TOKEN" && -n "$CLAIM_TOKEN" && "$AUTH_MODE" == "anonymous" ]]; then
+  RESPONSE_CLAIM_TOKEN="$CLAIM_TOKEN"
+fi
 
 [[ -n "$RESPONSE_CLAIM_TOKEN" ]] && entry=$(echo "$entry" | "$JQ_BIN" --arg v "$RESPONSE_CLAIM_TOKEN" '.claimToken = $v')
 [[ -n "$RESPONSE_CLAIM_URL" ]] && entry=$(echo "$entry" | "$JQ_BIN" --arg v "$RESPONSE_CLAIM_URL" '.claimUrl = $v')
 [[ -n "$RESPONSE_EXPIRES" ]] && entry=$(echo "$entry" | "$JQ_BIN" --arg v "$RESPONSE_EXPIRES" '.expiresAt = $v')
+[[ -n "$RESPONSE_PUBLISHER_SESSION" ]] && entry=$(echo "$entry" | "$JQ_BIN" --arg v "$RESPONSE_PUBLISHER_SESSION" '.publisherSession = $v')
+[[ -n "$RESPONSE_PUBLISHER_SESSION_EXPIRES" ]] && entry=$(echo "$entry" | "$JQ_BIN" --arg v "$RESPONSE_PUBLISHER_SESSION_EXPIRES" '.publisherSessionExpiresAt = $v')
 
-STATE=$(echo "$STATE" | "$JQ_BIN" --arg slug "$OUT_SLUG" --argjson e "$entry" '.publishes[$slug] = $e')
+# Merge, never replace: fields an update omits (claim token, claim URL,
+# publisher session) must survive every later publish of the same slug.
+STATE=$(echo "$STATE" | "$JQ_BIN" --arg slug "$OUT_SLUG" --argjson e "$entry" '.publishes[$slug] = ((.publishes[$slug] // {}) + $e)')
 save_state_json "$STATE"
+
+if [[ "$AUTH_MODE" == "anonymous" ]]; then
+  page_file=""
+  if [[ -d "$TARGET" && -f "$TARGET/index.html" ]]; then page_file="$TARGET/index.html"
+  elif [[ -f "$TARGET" && "$TARGET" == *.htm* ]]; then page_file="$TARGET"; fi
+  page_title="$TITLE"
+  page_fingerprint=""
+  if [[ -n "$page_file" ]]; then
+    if [[ -z "$page_title" ]]; then
+      page_title=$(tr -d '\r\n' < "$page_file" | grep -o '<title>[^<]*</title>' | head -n 1 | sed -e 's/<title>//' -e 's#</title>##' || true)
+    fi
+    sed '/<!-- cresa-one:meta:start -->/,/<!-- cresa-one:meta:end -->/d' "$page_file" > "$STATE_DIR/.fingerprint.tmp"
+    page_fingerprint=$(compute_sha256 "$STATE_DIR/.fingerprint.tmp")
+    rm -f "$STATE_DIR/.fingerprint.tmp"
+  fi
+  source_path=""
+  [[ -z "$TARGET" ]] || source_path=$(cd "$(dirname "$TARGET")" && pwd)/$(basename "$TARGET")
+  reg_entry=$(echo "$entry" | "$JQ_BIN" --arg t "$page_title" --arg f "$page_fingerprint" --arg p "$source_path" \
+    --arg u "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '. + {title:$t, pageFingerprint:$f, sourcePath:$p, updatedAt:$u} | with_entries(select(.value != ""))')
+  registry_merge "$OUT_SLUG" "$reg_entry"
+fi
 
 apply_tags "$OUT_SLUG" "$CLIENT_HEADER_VALUE"
 
@@ -949,6 +1111,7 @@ else
     echo "claim URL: $SAFE_CLAIM_URL" >&2
   fi
   if [[ -n "$RESPONSE_CLAIM_TOKEN" ]]; then
-    echo "claim token saved to $STATE_FILE" >&2
+    echo "claim token saved to $STATE_FILE and $ANON_REGISTRY" >&2
+    echo "claim it later with: publish.sh --claim $OUT_SLUG" >&2
   fi
 fi

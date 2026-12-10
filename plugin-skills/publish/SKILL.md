@@ -44,7 +44,7 @@ bash {core}/scripts/publish.sh ./dist --create --slug q3-board-pack --client cla
 bash {core}/scripts/publish.sh --from-drive drv_123 --slug q3-board-pack
 ```
 
-Read `publish_result.*` from stderr. For anonymous Sites, share the `https://` claim URL and warn that claim tokens are shown once. Use `--check-slug name` before promising a URL.
+Read `publish_result.*` from stderr. For anonymous Sites, share the `https://` claim URL and tell them `publish.sh --claim {slug}` claims it once signed in. When a key file sits nearby with no saved key, publish.sh stops; save the key or pass `--anonymous`. Use `--check-slug name` before promising a URL.
 
 ## After publishing
 

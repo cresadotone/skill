@@ -30,6 +30,9 @@ RENAME_TO=""
 CHECK_SLUG=""
 SUGGEST_SLUG=0
 CLAIM_SLUG=""
+CLAIM_DUE=0
+CLAIM_WITHIN_HOURS=6
+CLAIM_DUE_DRY_RUN=0
 ALLOW_ANONYMOUS=0
 REQUIRE_AUTH=0
 # Per-user list of account-less Sites with their claim secrets. It lives outside
@@ -48,6 +51,10 @@ Options:
   --claim-token <token>   Claim token for anonymous updates
   --claim <slug>          Claim an account-less Site into your account with its saved
                           claim token, or a fresh one from the saved publisher session
+  --claim-due             Claim every saved account-less Site that expires within
+                          --within hours (default 6); prints a JSON summary
+  --within <hours>        Window for --claim-due (1 to 720)
+  --dry-run               With --claim-due: list what is due, claim nothing
   --anonymous             Publish account-less even though a key file was found
   --require-auth          Fail instead of publishing account-less when no key loads
   --title <text>          Viewer title
@@ -133,6 +140,9 @@ while [[ $# -gt 0 ]]; do
     --check-slug)    require_flag_value "$1" "${2:-}"; CHECK_SLUG="$2"; shift 2 ;;
     --suggest-slug)  SUGGEST_SLUG=1; shift ;;
     --claim)         require_flag_value "$1" "${2:-}"; CLAIM_SLUG="$2"; shift 2 ;;
+    --claim-due)     CLAIM_DUE=1; shift ;;
+    --within)        require_flag_value "$1" "${2:-}"; CLAIM_WITHIN_HOURS="$2"; shift 2 ;;
+    --dry-run)       CLAIM_DUE_DRY_RUN=1; shift ;;
     --anonymous)     ALLOW_ANONYMOUS=1; shift ;;
     --require-auth)  REQUIRE_AUTH=1; shift ;;
     --ttl)          require_flag_value "$1" "${2:-}"; TTL="$2"; shift 2 ;;
@@ -155,7 +165,15 @@ action_count=0
 [[ -n "$CHECK_SLUG" ]] && action_count=$((action_count + 1))
 [[ "$SUGGEST_SLUG" -eq 1 ]] && action_count=$((action_count + 1))
 [[ -n "$CLAIM_SLUG" ]] && action_count=$((action_count + 1))
-[[ "$action_count" -le 1 ]] || die "choose only one of --metadata-only, --rename-to, --check-slug, --suggest-slug, or --claim"
+[[ "$CLAIM_DUE" -eq 1 ]] && action_count=$((action_count + 1))
+[[ "$action_count" -le 1 ]] || die "choose only one of --metadata-only, --rename-to, --check-slug, --suggest-slug, --claim, or --claim-due"
+if [[ "$CLAIM_DUE" -eq 1 ]]; then
+  [[ -z "$TARGET$SLUG$FROM_DRIVE$CLAIM_TOKEN" ]] || die "--claim-due takes no file, --slug, --from-drive or --claim-token"
+  [[ "$CLAIM_WITHIN_HOURS" =~ ^[0-9]+$ && "$CLAIM_WITHIN_HOURS" -ge 1 && "$CLAIM_WITHIN_HOURS" -le 720 ]] \
+    || die "--within must be a whole number of hours from 1 to 720"
+else
+  [[ "$CLAIM_DUE_DRY_RUN" -eq 0 ]] || die "--dry-run works only with --claim-due"
+fi
 [[ "$ALLOW_ANONYMOUS" -eq 0 || "$REQUIRE_AUTH" -eq 0 ]] || die "--anonymous cannot be combined with --require-auth"
 
 if [[ "$CREATE" -eq 1 ]]; then
@@ -169,6 +187,8 @@ if [[ -n "$CLAIM_SLUG" ]]; then
   [[ -z "$SLUG" ]] || die "--claim takes the slug directly; drop --slug"
   [[ -z "$FROM_DRIVE" ]] || die "--claim cannot be combined with --from-drive"
   [[ -z "$TITLE$DESCRIPTION$OG_IMAGE_PATH$TTL$TAGS$SPA_MODE" ]] || die "--claim cannot be combined with publish or metadata mutation flags"
+elif [[ "$CLAIM_DUE" -eq 1 ]]; then
+  [[ -z "$TITLE$DESCRIPTION$OG_IMAGE_PATH$TTL$TAGS$SPA_MODE" ]] || die "--claim-due cannot be combined with publish or metadata mutation flags"
 elif [[ -n "$RENAME_TO" ]]; then
   [[ -n "$SLUG" ]] || die "--rename-to requires --slug <old-slug>"
   [[ -z "$TARGET" ]] || die "--rename-to does not accept a local file-or-dir argument"
@@ -335,6 +355,57 @@ if [[ -n "$CLAIM_SLUG" ]]; then
   echo "publish_result.api_key_source=$API_KEY_SOURCE" >&2
   echo "publish_result.persistence=permanent" >&2
   echo "publish_result.expires_at=" >&2
+  exit 0
+fi
+
+# Claim every saved account-less Site that expires inside the window. Each claim
+# runs this script's own --claim, so token reuse and session reissue behave the
+# same. One failure does not stop the rest; the exit code is 3 when any failed.
+if [[ "$CLAIM_DUE" -eq 1 ]]; then
+  [[ "$CLAIM_DUE_DRY_RUN" -eq 1 ]] || require_owner_auth "--claim-due"
+  state_sites='{}'
+  [[ -f "$STATE_FILE" ]] && state_sites=$("$JQ_BIN" -c '.publishes // {}' "$STATE_FILE" 2>/dev/null || echo '{}')
+  plan=$(registry_json | "$JQ_BIN" -c --argjson st "$state_sites" --argjson hours "$CLAIM_WITHIN_HOURS" '
+    def t: if type == "string" then (sub("\\.[0-9]+"; "") | try fromdateiso8601 catch null) else null end;
+    ($st | with_entries(select(.value | type == "object" and ((.claimToken // .publisherSession // "") != "")))) as $local
+    | (($local * (.sites // {})) | to_entries | map(select(.value | type == "object"))) as $all
+    | now as $now
+    | [$all[] | {slug: .key, siteUrl: (.value.siteUrl // ("https://" + .key + ".cresa.one/")), expiresAt: .value.expiresAt,
+                 at: (.value.expiresAt | t),
+                 secret: (if (.value.claimToken // "") != "" then "claim token" elif (.value.publisherSession // "") != "" then "publisher session" else null end)}
+       | select(.secret != null)]
+    | {within: $hours,
+       due: [.[] | select(.at != null and .at > $now and .at <= $now + $hours * 3600) | del(.at)] | sort_by(.expiresAt),
+       later: [.[] | select(.at != null and .at > $now + $hours * 3600) | .slug] | sort,
+       expired: [.[] | select(.at != null and .at <= $now) | .slug] | sort,
+       unknownExpiry: [.[] | select(.at == null) | .slug] | sort}')
+  claimed='[]' failed='[]'
+  claim_err=$(mktemp)
+  if [[ "$CLAIM_DUE_DRY_RUN" -eq 0 ]]; then
+    while IFS= read -r due_slug; do
+      [[ -n "$due_slug" ]] || continue
+      child_args=(--claim "$due_slug" --base-url "$BASE_URL")
+      [[ "$ALLOW_NON_CRESAONE_BASE_URL" -eq 1 ]] && child_args+=(--allow-noncresaone-base-url)
+      if child_out=$(CRESAONE_API_KEY="$API_KEY" bash "${BASH_SOURCE[0]}" "${child_args[@]}" 2>"$claim_err"); then
+        claimed=$("$JQ_BIN" -c --arg s "$due_slug" --arg u "$child_out" '. + [{slug:$s, siteUrl:$u}]' <<<"$claimed")
+        echo "claim-due: claimed $due_slug" >&2
+      else
+        reason=$(sed -n 's/^error: //p' "$claim_err" | tail -1)
+        failed=$("$JQ_BIN" -c --arg s "$due_slug" --arg r "${reason:-claim failed}" '. + [{slug:$s, error:$r}]' <<<"$failed")
+        echo "claim-due: could not claim $due_slug: ${reason:-claim failed}" >&2
+      fi
+      : >"$claim_err"
+    done < <("$JQ_BIN" -r '.due[].slug' <<<"$plan")
+  fi
+  rm -f "$claim_err"
+  summary=$("$JQ_BIN" --argjson c "$claimed" --argjson f "$failed" --argjson dry "$CLAIM_DUE_DRY_RUN" \
+    '. + {dryRun: ($dry == 1), claimed: $c, failed: $f}' <<<"$plan")
+  printf '%s\n' "$summary"
+  echo "publish_result.action=claim-due" >&2
+  echo "publish_result.claim_due=$("$JQ_BIN" -r '.due | length' <<<"$summary")" >&2
+  echo "publish_result.claimed=$("$JQ_BIN" -r '.claimed | map(.slug) | join(",")' <<<"$summary")" >&2
+  echo "publish_result.claim_failed=$("$JQ_BIN" -r '.failed | map(.slug) | join(",")' <<<"$summary")" >&2
+  [[ "$("$JQ_BIN" -r '.failed | length' <<<"$summary")" -eq 0 ]] || exit 3
   exit 0
 fi
 

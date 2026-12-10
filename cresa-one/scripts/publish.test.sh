@@ -119,6 +119,13 @@ case "$url" in
       { emit_json '{"error":"forbidden","message":"Invalid claimToken."}'; exit 0; }
     emit_json '{"success":true,"slug":"random-name-a1b2","siteUrl":"https://random-name-a1b2.mock.test","expiresAt":null}'
     ;;
+  *'/api/v1/publish/'*'/claim')
+    # Generic claim for --claim-due: tokens named "ok-<slug>" succeed.
+    sweep_slug=${url%/claim}; sweep_slug=${sweep_slug##*/}
+    printf '%s' "$data" | jq -e --arg ct "ok-$sweep_slug" '.claimToken == $ct' >/dev/null ||
+      { emit_json '{"error":"forbidden","message":"Invalid claimToken."}'; exit 0; }
+    emit_json "{\"success\":true,\"slug\":\"$sweep_slug\",\"siteUrl\":\"https://$sweep_slug.mock.test\",\"expiresAt\":null}"
+    ;;
   *'/api/v1/publish/random-name-a1b2')
     # Anonymous updates must carry the saved claim token; the real API answers 403 otherwise.
     printf '%s' "$data" | jq -e --arg ct "${MOCK_EXPECT_CLAIM_TOKEN:-}" '.claimToken == $ct' >/dev/null || exit 72
@@ -418,6 +425,44 @@ assert_contains "$TEST_ROOT/stderr" "issued a fresh claim token from the saved p
     "$PUBLISH_SH" --claim other-site --base-url https://mock.test --allow-noncresaone-base-url
 ) >"$TEST_ROOT/stdout" 2>"$TEST_ROOT/stderr" && fail "claim without any saved secret should fail"
 assert_contains "$TEST_ROOT/stderr" "no saved claim token or publisher session for other-site"
+
+# --claim-due claims only Sites inside the window, keeps going past a failure,
+# and never prints the secrets it used.
+iso_in() { date -u -d "@$(( $(date +%s) + $1 ))" +%Y-%m-%dT%H:%M:%S.000Z 2>/dev/null || date -u -r "$(( $(date +%s) + $1 ))" +%Y-%m-%dT%H:%M:%S.000Z; }
+mkdir -p "$TEST_ROOT/sweep/.cresaone" "$TEST_ROOT/sweep-home"
+jq -n --arg soon "$(iso_in 7200)" --arg later "$(iso_in 108000)" --arg gone "$(iso_in -60)" '{version:1, sites:{
+  "due-one": {siteUrl:"https://due-one.cresa.one/", claimToken:"ok-due-one", expiresAt:$soon},
+  "bad-one": {siteUrl:"https://bad-one.cresa.one/", claimToken:"wrong", expiresAt:$soon},
+  "later-one": {claimToken:"ok-later-one", expiresAt:$later},
+  "gone-one": {claimToken:"ok-gone-one", expiresAt:$gone},
+  "no-secret": {expiresAt:$soon}}}' > "$TEST_ROOT/sweep-home/anonymous-sites.json"
+jq -n --arg soon "$(iso_in 3600)" '{publishes:{"state-one":{claimToken:"ok-state-one", expiresAt:$soon}, "owned":{siteUrl:"https://owned.cresa.one/"}}}' \
+  > "$TEST_ROOT/sweep/.cresaone/state.json"
+run_sweep() {
+  (
+    cd "$TEST_ROOT/sweep"
+    PATH="$TEST_ROOT/bin:$PATH" CRESAONE_API_KEY="${SWEEP_KEY-test-key}" CRESAONE_ANON_REGISTRY="$TEST_ROOT/sweep-home/anonymous-sites.json" \
+      "$PUBLISH_SH" --claim-due "$@" --base-url https://mock.test --allow-noncresaone-base-url
+  ) >"$TEST_ROOT/stdout" 2>"$TEST_ROOT/stderr"
+}
+SWEEP_KEY="" run_sweep --dry-run || { cat "$TEST_ROOT/stderr" >&2; fail "--claim-due --dry-run failed"; }
+jq -e '.dryRun and (.due | map(.slug) | sort) == ["bad-one","due-one","state-one"]' "$TEST_ROOT/stdout" >/dev/null \
+  || { cat "$TEST_ROOT/stdout" >&2; fail "--claim-due picked the wrong Sites"; }
+jq -e '.later == ["later-one"] and .expired == ["gone-one"] and .claimed == [] and (.due | map(.secret) | unique) == ["claim token"]' \
+  "$TEST_ROOT/stdout" >/dev/null || fail "--claim-due summary is wrong"
+jq -e '.sites["due-one"].claimToken == "ok-due-one"' "$TEST_ROOT/sweep-home/anonymous-sites.json" >/dev/null || fail "dry run changed the registry"
+SWEEP_KEY="" run_sweep && fail "--claim-due ran without a key"
+assert_contains "$TEST_ROOT/stderr" "--claim-due requires authentication"
+status=0; run_sweep || status=$?
+[[ "$status" -eq 3 ]] || { cat "$TEST_ROOT/stderr" >&2; fail "--claim-due should exit 3 when one claim fails (got $status)"; }
+jq -e '(.claimed | map(.slug) | sort) == ["due-one","state-one"] and (.failed | map(.slug)) == ["bad-one"] and (.failed[0].error | startswith("claim failed"))' \
+  "$TEST_ROOT/stdout" >/dev/null || { cat "$TEST_ROOT/stdout" >&2; fail "--claim-due results are wrong"; }
+assert_contains "$TEST_ROOT/stderr" "publish_result.claim_failed=bad-one"
+jq -e '.sites | has("due-one") | not' "$TEST_ROOT/sweep-home/anonymous-sites.json" >/dev/null || fail "claimed Site stayed in the registry"
+jq -e '.sites["later-one"].claimToken == "ok-later-one"' "$TEST_ROOT/sweep-home/anonymous-sites.json" >/dev/null || fail "--claim-due touched a later Site"
+! grep -q "ok-due-one\|ok-state-one\|wrong" "$TEST_ROOT/stdout" "$TEST_ROOT/stderr" || fail "--claim-due printed a claim secret"
+run_sweep --within 0 && fail "--within 0 should be rejected"
+assert_contains "$TEST_ROOT/stderr" "--within must be a whole number of hours"
 
 # A key file that publish.sh does not read blocks an accidental account-less publish.
 mkdir -p "$TEST_ROOT/keyed-site"

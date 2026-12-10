@@ -44,6 +44,14 @@ For a new protected Site, ship reserves the slug in pending status with no uploa
 
 Privacy flags set HTML crawler/referrer metadata and profile listing; they are not access controls. Password/restricted verification checks owner metadata and access policy, not gated live bytes. Ship reports the returned expiry; existing account-owned Sites can still have a TTL.
 
+## Email-safe HTML
+
+cresa.one serves through Cloudflare, which rewrites plaintext email addresses and `mailto:` links in HTML into `[email protected]` links plus an injected decoder script. That changes the served bytes, so live verification fails, and addresses vanish for readers without JavaScript. Before upload, ship writes `@` as `&#64;` in page text and the `m` of `mailto:` as `&#109;` in `href` values in every staged `.html` file. Browsers render and follow them exactly as before, and Cloudflare leaves them alone. Scripts, styles, comments and other attributes are not changed, and the source files are never edited. The report has `emailSafe` (`encoded`, `files`) and `ship_result.email_safe=`; changed pages are copied to the deliverables folder so the source can be updated. Pass `--no-email-safe` to skip it.
+
+## Profile listing on new Sites
+
+When the account auto-lists Sites, the first finalize of a new public Site adds it to the profile. Ship removes the listing again after publishing when `--unlist` (or `--privacy private`) asks for it, then checks the result.
+
 ## Account-less copies
 
 Ship needs an API key: it passes `--require-auth` to `publish.sh`, so it never makes an account-less Site. Before publishing it looks for unexpired account-less copies of the same page in `~/.cresaone/anonymous-sites.json` and the local state files, matched by source path, page fingerprint (the HTML without the managed block) or title. Each match prints a warning naming the copy and the account Site, and the report lists them under `anonymousCopies` (`ship_result.anonymous_copies=`). Share only the account Site. To keep a copy instead, run `bash scripts/publish.sh --claim {slug}`; with no saved claim secret, let it expire.

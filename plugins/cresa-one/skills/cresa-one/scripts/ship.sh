@@ -40,7 +40,7 @@ TARGET="" SLUG="" RENAME_FROM="" TITLE="" DESCRIPTION="" OG_DESCRIPTION="" KEYWO
 PRIVACY="private" ACCESS="" PASSWORD="" ALLOW_EMAILS="" ALLOW_DOMAINS="" LIST_ON_PROFILE=""
 OG_FILE="" OG_HTML="" OG_ART="" OG_HEADLINE="" OG_MUTED="" OG_TOKENS="" OG_FONT="" OG_ALT="" NO_OG=0
 SITE_NAME="" AUTHOR="" THEME_COLOR="" JSON_LD="WebSite" APP_CATEGORY=""
-OUT_DIR="" CLIENT="agent" DRY_RUN=0 ALLOW_GENERATED_SLUG=0 SPA=0
+OUT_DIR="" CLIENT="agent" DRY_RUN=0 ALLOW_GENERATED_SLUG=0 SPA=0 EMAIL_SAFE=1
 
 usage() {
   cat <<'USAGE'
@@ -86,6 +86,7 @@ Privacy and access
 Other
   --rename-from <old-slug>   Rename an owned Site to --slug first (old URL 404s immediately)
   --spa                      Enable SPA routing
+  --no-email-safe            Leave emails and mailto: links as written (Cloudflare then rewrites them)
   --out <dir>                Where to copy deliverables (default: /mnt/user-data/outputs/<slug> when present)
   --client <name>            Attribution (default: agent)
   --allow-generated-slug     Permit word-word-a1b2 style slugs
@@ -129,6 +130,7 @@ while [[ $# -gt 0 ]]; do
     --list) LIST_ON_PROFILE="yes"; shift ;;
     --unlist) LIST_ON_PROFILE="no"; shift ;;
     --spa) SPA=1; shift ;;
+    --no-email-safe) EMAIL_SAFE=0; shift ;;
     --out) need "$1" "${2:-}"; OUT_DIR="$2"; shift 2 ;;
     --client) need "$1" "${2:-}"; CLIENT="$2"; shift 2 ;;
     --allow-generated-slug) ALLOW_GENERATED_SLUG=1; shift ;;
@@ -339,6 +341,60 @@ else
   note "no index.html at the Site root; skipping head metadata and OG (raw-file Site)"
 fi
 
+# ---------------------------------------------------------------- 6a. email-safe HTML
+# cresa.one serves through Cloudflare, whose email obfuscation rewrites every
+# plaintext address and mailto: link in HTML. That changes the served bytes
+# (breaking live verification) and swaps addresses for "[email protected]" plus
+# an injected decoder script. Writing "@" as &#64; in text and the "m" of
+# mailto: as &#109; in href values renders and works the same in browsers,
+# and Cloudflare leaves it alone. Scripts, styles, comments and other
+# attributes are untouched. Idempotent. --no-email-safe skips it.
+EMAIL_SAFE_JSON='{"enabled":false,"encoded":0,"files":[]}'
+if [[ "$EMAIL_SAFE" -eq 1 ]]; then
+  EMAIL_SAFE_JSON="$(py - "$STAGE" <<'EMAIL_PY'
+import json, re, sys
+from pathlib import Path
+stage = Path(sys.argv[1])
+EMAIL = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+")
+TOKEN = re.compile(r"(<!--.*?-->|<script\b[^>]*>.*?</script\s*>|<style\b[^>]*>.*?</style\s*>|<[A-Za-z/!?][^>]*>)", re.S | re.I)
+HREF = re.compile(r"(\bhref\s*=\s*)([\"']?)mailto:([^\"'\s>]*)", re.I)
+def fix_text(text, count):
+    def at(m):
+        count[0] += 1
+        return m.group(0).replace("@", "&#64;")
+    return EMAIL.sub(at, text)
+def fix_tag(tag, count):
+    if tag.startswith("<!--") or re.match(r"<(?:script|style)\b", tag, re.I):
+        return tag
+    def href(m):
+        count[0] += 1
+        return m.group(1) + m.group(2) + "&#109;ailto:" + m.group(3).replace("@", "&#64;")
+    return HREF.sub(href, tag)
+result = {"enabled": True, "encoded": 0, "files": []}
+for path in sorted(stage.rglob("*")):
+    rel = path.relative_to(stage).as_posix()
+    if not path.is_file() or path.suffix.lower() not in (".html", ".htm") or rel.startswith(".cresaone/"):
+        continue
+    raw = path.read_bytes()
+    try:
+        source = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        continue
+    count = [0]
+    parts = TOKEN.split(source)
+    out = [fix_tag(part, count) if i % 2 else fix_text(part, count) for i, part in enumerate(parts)]
+    if count[0]:
+        path.write_bytes("".join(out).encode("utf-8"))
+        result["encoded"] += count[0]
+        result["files"].append(rel)
+print(json.dumps(result))
+EMAIL_PY
+)" || die "email-safe step failed"
+  if [[ "$(printf '%s' "$EMAIL_SAFE_JSON" | jq -r .encoded)" -gt 0 ]]; then
+    note "email-safe: encoded $(printf '%s' "$EMAIL_SAFE_JSON" | jq -r .encoded) address(es) in $(printf '%s' "$EMAIL_SAFE_JSON" | jq -r '.files | join(", ")') so Cloudflare serves them as written"
+  fi
+fi
+
 # ---------------------------------------------------------------- 6b. account-less copies
 # An earlier account-less publish of this page keeps serving until it expires,
 # so people can keep sharing the wrong link. Find it from local records only
@@ -427,14 +483,20 @@ deliver() {
   mkdir -p "$OUT_DIR"
   [[ -f "$STAGE/index.html" ]] && cp "$STAGE/index.html" "$OUT_DIR/index.html"
   [[ -f "$STAGE/og.png" && "$NO_OG" -eq 0 ]] && cp "$STAGE/og.png" "$OUT_DIR/og.png"
+  # Pages the email-safe step changed, so the source can be updated to match.
+  local rel
+  while IFS= read -r rel; do
+    [[ -n "$rel" && "$rel" != "index.html" ]] || continue
+    mkdir -p "$OUT_DIR/$(dirname "$rel")" && cp "$STAGE/$rel" "$OUT_DIR/$rel"
+  done < <(printf '%s' "$EMAIL_SAFE_JSON" | jq -r '.files[]')
   printf '%s\n' "$1" > "$OUT_DIR/ship-report.json"
 }
 
 ACTION="resolve-on-publish"
 if [[ "$DRY_RUN" -eq 1 ]]; then
   REPORT="$(jq -n --arg slug "$SLUG" --arg url "$SITE_URL" --arg action "$ACTION" --arg og "$OG_SOURCE" --arg privacy "$PRIVACY" --arg access "${ACCESS:-unchanged}" --argjson tags "${TAGS:-[]}" \
-    --argjson anon "$ANON_COPIES" \
-    '{dryRun:true, slug:$slug, url:$url, action:$action, og:$og, privacy:$privacy, access:$access, tags:$tags, anonymousCopies:$anon}')"
+    --argjson anon "$ANON_COPIES" --argjson email "$EMAIL_SAFE_JSON" \
+    '{dryRun:true, slug:$slug, url:$url, action:$action, og:$og, privacy:$privacy, access:$access, tags:$tags, anonymousCopies:$anon, emailSafe:$email}')"
   deliver "$REPORT"
   echo "$REPORT"
   note "dry-run complete; staged files copied to $OUT_DIR. Nothing was published."
@@ -536,6 +598,11 @@ api GET "/api/v1/publish/$SLUG/access"
 if [[ "$LIST_ON_PROFILE" == yes ]]; then
   api POST "/api/v1/profile/sites" "$(jq -cn --arg s "$SLUG" '{slug:$s}')"
 fi
+# The first finalize of a new public Site lists it on the profile when the
+# account auto-lists, after the pre-upload removal above; remove it again.
+if [[ "$LIST_ON_PROFILE" == no ]]; then
+  api DELETE "/api/v1/profile/sites/$SLUG" "" 404
+fi
 api GET "/api/v1/profile/sites"
 LISTED="$(printf '%s' "$API_BODY" | jq -er --arg s "$SLUG" '[.sites[] | select(.slug==$s)] | if length>0 then "true" else "false" end')"
 FAILS=()
@@ -576,8 +643,8 @@ FAIL_JSON="$(printf '%s\n' "${FAILS[@]:-}" | jq -R . | jq -cs 'map(select(length
 REPORT="$(jq -n --arg slug "$SLUG" --arg url "$SITE_URL" --arg action "$ACTION" --arg og "$OG_SOURCE" --arg privacy "$PRIVACY" \
   --arg access "$FINAL_MODE" --argjson listed "$LISTED" --argjson site "$SITE_JSON" \
   --arg title "$TITLE" --arg description "$DESCRIPTION" --argjson failures "$FAIL_JSON" --arg out "$OUT_DIR" \
-  --argjson anon "$ANON_COPIES" \
-  '{anonymousCopies:$anon,ok:($failures|length==0),slug:$slug,url:$url,action:$action,title:$title,description:$description,tags:$site.tags,og:$og,privacy:$privacy,access:$access,listedOnProfile:$listed,expiresAt:$site.expiresAt,persistence:(if ($site|has("expiresAt")|not) then "unknown" elif $site.expiresAt==null then "permanent" else "expires_at" end),deliverables:$out,failures:$failures}')"
+  --argjson anon "$ANON_COPIES" --argjson email "$EMAIL_SAFE_JSON" \
+  '{anonymousCopies:$anon,emailSafe:$email,ok:($failures|length==0),slug:$slug,url:$url,action:$action,title:$title,description:$description,tags:$site.tags,og:$og,privacy:$privacy,access:$access,listedOnProfile:$listed,expiresAt:$site.expiresAt,persistence:(if ($site|has("expiresAt")|not) then "unknown" elif $site.expiresAt==null then "permanent" else "expires_at" end),deliverables:$out,failures:$failures}')"
 deliver "$REPORT"
 echo "$REPORT"
 {
@@ -590,6 +657,7 @@ echo "$REPORT"
   echo "ship_result.deliverables=$OUT_DIR"
   echo "ship_result.persistence=$(printf '%s' "$REPORT" | jq -r .persistence)"
   echo "ship_result.expires_at=$(printf '%s' "$REPORT" | jq -r '.expiresAt // empty')"
+  echo "ship_result.email_safe=$(printf '%s' "$EMAIL_SAFE_JSON" | jq -r .encoded)"
   echo "ship_result.anonymous_copies=$(printf '%s' "$ANON_COPIES" | jq -r 'map(.siteUrl) | join(",")')"
 } >&2
 if [[ "${#FAILS[@]}" -gt 0 ]]; then

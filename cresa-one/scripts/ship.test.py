@@ -40,6 +40,9 @@ if Path(sys.argv[0]).name == "publish.py":
     target = Path(args[0])
     files = [p.relative_to(target).as_posix() for p in target.rglob("*") if p.is_file()]
     event = {"kind":"upload","mode":state["mode"],"files":files,"args":args[1:]}
+    # The first finalize of a public Site auto-lists it, like the real API.
+    if not state.get("published") and state.get("auto_list") and state["mode"] == "anyone_with_link":
+        state["listed"] = True
     state["exists"] = True
     state["published"] = True
     state["html"] = (target / "index.html").read_text()
@@ -184,6 +187,50 @@ class ShipTests(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)["anonymousCopies"], [])
         self.assertNotIn("account-less copy", result.stderr)
 
+    EMAIL_PAGE = ('<!doctype html><html><head><meta charset="utf-8"><title>Contact</title>'
+                  '<script>var s="js@example.com";</script><style>/* css@example.com */</style></head><body>'
+                  '<p>Write to ops@example.com or <a href="mailto:Sales@Example.co.uk?subject=Hi">sales</a>.</p>'
+                  "<a href='MAILTO:x@example.org'>x</a><input value=\"form@example.com\">"
+                  '<!-- note@example.com --><p>done&#64;example.com</p></body></html>')
+
+    def test_email_safe_encodes_text_and_mailto_only(self):
+        (self.site / "index.html").write_text(self.EMAIL_PAGE)
+        (self.site / "team").mkdir()
+        (self.site / "team/index.html").write_text("<p>team@example.com</p>")
+        (self.site / "plain.html").write_text("<p>No addresses here.</p>")
+        result = self.run_ship("--dry-run")
+        report = json.loads(result.stdout)
+        self.assertEqual(report["emailSafe"], {"enabled": True, "encoded": 4, "files": ["index.html", "team/index.html"]})
+        out = (self.root / "output/index.html").read_text()
+        self.assertIn("ops&#64;example.com", out)
+        self.assertIn('href="&#109;ailto:Sales&#64;Example.co.uk?subject=Hi"', out)
+        self.assertIn("href='&#109;ailto:x&#64;example.org'", out)
+        for kept in ['var s="js@example.com"', "/* css@example.com */", 'value="form@example.com"',
+                     "<!-- note@example.com -->", "done&#64;example.com"]:
+            self.assertIn(kept, out)
+        self.assertNotIn("&amp;#64;", out)
+        self.assertEqual((self.root / "output/team/index.html").read_text(), "<p>team&#64;example.com</p>")
+        self.assertFalse((self.root / "output/plain.html").exists())
+        self.assertEqual((self.site / "team/index.html").read_text(), "<p>team@example.com</p>", "source is never edited")
+        self.assertIn("email-safe: encoded 4 address(es)", result.stderr)
+
+    def test_email_safe_is_idempotent(self):
+        (self.site / "index.html").write_text(self.EMAIL_PAGE)
+        self.run_ship("--dry-run")
+        once = (self.root / "output/index.html").read_text()
+        (self.site / "index.html").write_text(once)
+        report = json.loads(self.run_ship("--dry-run").stdout)
+        self.assertEqual(report["emailSafe"]["encoded"], 0)
+        self.assertEqual((self.root / "output/index.html").read_text(), once)
+
+    def test_no_email_safe_leaves_addresses(self):
+        (self.site / "index.html").write_text(self.EMAIL_PAGE)
+        result = self.run_ship("--no-email-safe")
+        report = json.loads(result.stdout)
+        self.assertEqual(report["emailSafe"], {"enabled": False, "encoded": 0, "files": []})
+        self.assertIn("Write to ops@example.com", (self.root / "output/index.html").read_text())
+        self.assertIn("ship_result.email_safe=0", result.stderr)
+
     def test_dry_run_is_offline_even_with_key_and_rename(self):
         result = self.run_ship("--dry-run","--rename-from","old-site")
         self.assertTrue(json.loads(result.stdout)["dryRun"])
@@ -221,6 +268,14 @@ class ShipTests(unittest.TestCase):
         self.state.update(exists=True,listed=True,fail_path="/api/v1/profile/sites/demo-site",fail_method="DELETE")
         self.run_ship(expected=1)
         self.assertFalse(any(e["kind"]=="upload" for e in self.events))
+
+    def test_new_public_site_is_unlisted_after_first_finalize_auto_lists_it(self):
+        self.state.update(auto_list=True)
+        result = self.run_ship("--unlist")
+        report = json.loads(result.stdout)
+        self.assertEqual(report["failures"], [])
+        self.assertFalse(report["listedOnProfile"])
+        self.assertFalse(self.state["listed"])
 
     def test_false_unlist_is_reported_as_failure(self):
         self.state.update(exists=True,listed=True,ignore_unlist=True)

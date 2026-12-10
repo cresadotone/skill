@@ -761,6 +761,8 @@ When no API key loads but a `cresaone_credentials.txt` key file sits in the work
 
 `publish.sh --claim {slug}` needs a key. It uses `--claim-token`, then the state file, then the registry. With no saved token it calls `POST /api/v1/publish/{slug}/claim-token` with the saved `publisherSession`, which returns a fresh token while the session lasts (24 hours, or the Site's expiry if sooner). The fresh token replaces the old one. After the session ends, a lost token cannot be replaced; let the copy expire.
 
+`publish.sh --claim-due` claims every saved account-less Site that expires within `--within` hours (default 6, at most 720), using the same lookup as `--claim`. It prints a JSON summary (`due`, `claimed`, `failed`, `later`, `expired`) and never prints secrets. One failure does not stop the rest; exit 3 means at least one claim failed. `--dry-run` lists what is due and needs no key. Run it on a schedule (for example once a day with `--within 30`) so nothing expires unclaimed.
+
 ## What to tell the user
 
 For shipped Sites, use `ship_result.*` and `ship-report.json`: URL, access, privacy, profile listing, and returned expiry. `--privacy private` does not restrict access. Report permanence only when `persistence=permanent`.
@@ -799,6 +801,7 @@ Run `bash ./scripts/ship.sh --help`. Main flags: `--slug`, `--title`, `--descrip
 | `--claim {slug}`       | Claim an account-less Site into the signed-in account (saved token, or a fresh one from the saved publisher session) |
 | `--anonymous`          | Allow an account-less publish even when a key file is nearby |
 | `--require-auth`       | Stop unless an API key loads (ship.sh always passes this) |
+| `--claim-due`          | Claim every saved account-less Site expiring within `--within` hours (default 6); `--dry-run` lists only |
 | `--title {text}`       | Viewer title (non-HTML sites)             |
 | `--description {text}` | Viewer description                            |
 | `--og-image-path {path}` | Viewer/Open Graph image path, e.g. `/og.png` |

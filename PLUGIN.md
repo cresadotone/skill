@@ -48,7 +48,7 @@ Core helpers use Bash, curl, and jq. On Windows they run in Git Bash, which Clau
 
 Anonymous Sites are temporary. Owner-managed publishing, metadata, access, and Drive operations require a cresa.one account. Installing this plugin also connects the remote MCP server at `https://mcp.cresa.one/mcp` (Streamable HTTP). The first call opens OAuth: an emailed cresa.one code. The plugin asks for read and write. The consent page lets you grant read-only instead, and a later change asks you to allow writes. The plugin files contain no API key, token, or client secret. Sign-in stores a revocable API key on the account; you never see or paste the secret. A Drive owner can share one Drive or folder with another agent through a scoped, revocable Drive token. Keep credentials in the client's sign-in store, never in chat. Deletes, access changes, and other sensitive MCP actions still wait for a person to approve them; the core skill's "Remote MCP server" section lists those actions.
 
-Skills and the MCP server ship together on Claude Code, Codex, and Cursor. Skills prepare files on the machine (metadata, share cards, dry runs, access checks). The MCP server is the live account: Sites, Drives, and approval-gated changes. Neither replaces the other.
+Skills and the MCP server ship together in one install on Claude Code, Codex, Cursor, the Claude app (chat and Cowork), and ChatGPT. Claude Code, Codex, and Cursor start the server and ask you to sign in. The Claude app lists it under **Connectors** on the plugin's page, and ChatGPT asks you to connect it at install or on first use. Skills prepare files on the machine (metadata, share cards, dry runs, access checks). The MCP server is the live account: Sites, Drives, and approval-gated changes. Neither replaces the other.
 
 ## Permissions
 
@@ -73,7 +73,7 @@ Every model-facing tool defaults to ask (`defaultUserPermission`). The generated
 
 ## Chat UI
 
-`show_site` returns a Site, or the recent Sites, as structured JSON. Hosts that implement MCP Apps (`ui://` resources, `text/html;profile=mcp-app`) also draw that result as an interactive card with Open, Refresh, and Report. A first run calls `show_site` with `onboarding: true` so the card shows Open my Site, then Update this Site, and later Copy link. Hosts without MCP Apps still get the JSON, and the setup skill gives them the same steps in text. The card is served by `https://mcp.cresa.one/mcp`; the plugin package does not embed a second UI. The Open / Update / Copy buttons appear on the live server after that Worker is deployed. Until then, follow the text steps in the setup skill.
+`show_site` returns a Site, or the recent Sites, as structured JSON. Hosts that implement MCP Apps (`ui://` resources, `text/html;profile=mcp-app`) also draw that result as an interactive card with Open, Refresh, and Report. A first run calls `show_site` with `onboarding: true` so the card shows Open my Site, then Update this Site, and later Copy link. Hosts without MCP Apps still get the JSON, and the setup skill gives them the same steps in text. The card is served by `https://mcp.cresa.one/mcp`; the plugin package does not embed a second UI.
 
 `--privacy private` controls search indexing, referrer policy, and profile listing. Select `--access password` or `--access restricted` when content must be gated. Ship checks protected access before upload and reports the actual expiry returned by the service.
 
@@ -106,7 +106,7 @@ Then run `/mcp` and sign in. Update with `/plugin marketplace update cresa-one`,
 
 ### Codex
 
-Codex reads root `plugin.json` and `mcp.json` in that same folder. The auth block in `mcp.json` is OAuth with dynamic client registration. The manifest does not contain a client id or client secret. Older Codex still reads `.codex-plugin/plugin.json`. That file's `mcpServers` path stays `./.mcp.json`, which is also the Claude HTTP config. Current Codex signs in from `mcp.json`. After install, the `setup` skill is the onboarding skill. It states the four permission facts, signs in, publishes one Site, updates that same URL, offers to remember when to use cresa.one, and ends on the link. `hooks/hooks.json` runs on SessionStart for desktop installs. A package that contains hooks is not eligible for the public OpenAI plugin directory; remove `hooks/` before that submission.
+Codex reads root `plugin.json` and `mcp.json` in that same folder. The auth block in `mcp.json` is OAuth with dynamic client registration. The manifest does not contain a client id or client secret. OpenAI documents `.codex-plugin/plugin.json` as a fallback that applies only when the root `plugin.json` has no `extensions.com.openai`; this package sets that object, so Codex signs in from `mcp.json`. The fallback's `mcpServers` path stays `./.mcp.json`, which is also the Claude HTTP config. After install, the `setup` skill is the onboarding skill. It states the four permission facts, signs in, publishes one Site, updates that same URL, offers to remember when to use cresa.one, and ends on the link. `hooks/hooks.json` runs on SessionStart for desktop installs. A package that contains hooks is not eligible for the public OpenAI plugin directory; remove `hooks/` before that submission.
 
 ```bash
 codex plugin marketplace add cresadotone/skill
@@ -117,9 +117,17 @@ Start a new task after installing or updating. Update with `codex plugin marketp
 
 ### Cursor
 
-Cursor reads root `plugin.json` and `mcp.json` for the Agent Plugins shape, and `.cursor-plugin/plugin.json` for the skills, command, agent, rule, and Cursor-shaped hook. The server is a remote HTTPS URL, so the package does not use `${PLUGIN_ROOT}` (Cursor does not expand that variable; it expands `${CURSOR_PLUGIN_ROOT}`). There is no `variables` block, because sign-in is OAuth rather than a pasted token.
+Cursor accepts two manifest formats: root `plugin.json` (Agent Plugins) and `.cursor-plugin/plugin.json`, which adds the command, agent, rule, and Cursor-shaped hook. Both point at the same skills, and neither sets `mcpServers`, so Cursor discovers the server in root `mcp.json`. That file declares Agent Plugins 1.0.0 and carries the OpenAI auth block on the server entry, as OpenAI's own examples do; only Agent Plugins 1.1.0 allows that block, but Codex refuses a 1.1.0 manifest today. If Cursor shows no cresa-one server after install, add `https://mcp.cresa.one/mcp` in Cursor's MCP settings. The server is a remote HTTPS URL, so the package does not use `${PLUGIN_ROOT}` (Cursor does not expand that variable; it expands `${CURSOR_PLUGIN_ROOT}`). There is no `variables` block, because sign-in is OAuth rather than a pasted token.
 
 From a checkout, copy `plugins/cresa-one` to `~/.cursor/plugins/local/cresa-one`, then reload Cursor and install it from Customize. The repository root is also a Cursor plugin (`.cursor-plugin/plugin.json`) and a marketplace (`.cursor-plugin/marketplace.json`). Both point at the same package. Sign in when Cursor asks.
+
+### Claude app (chat and Cowork)
+
+In claude.ai or the Claude desktop app, open **Customize > Plugins**, select **Add > Add marketplace**, enter `cresadotone/skill`, then add **cresa.one**. Skills load in chat and Cowork; commands load as skills in chat. The MCP server is listed under **Connectors** on the plugin's page: connect it there if Claude has not already asked you to sign in. Cowork also loads the `publisher` agent and the session hook; chat skips both. A plugin added to your account also reaches Claude Code as a synced plugin at the next session start. On Team and Enterprise plans, an Owner controls which marketplaces members can add and adds the plugin's connector for the organization.
+
+### ChatGPT
+
+ChatGPT and Codex share one plugin directory. Until cresa.one is listed there, a person on ChatGPT web can open **Plugins**, select **Add ZIP file**, and upload a zip of `plugins/cresa-one`; that copy does not update itself. Workspace admins can instead import this repository's marketplace from GitHub in the Admin console, which syncs daily. Connect the MCP server when ChatGPT asks, at install or on first use. Bundled skills load in new chats. The public directory listing is separate: it needs a privacy policy and terms URL, review test cases, and a package without `hooks/`.
 
 The standalone hosted installers (`install.sh`, `install.ps1`) manage a separate skill installation and do not update plugin caches.
 
@@ -133,7 +141,7 @@ Before any live call, the agent should say what the connection can read, change,
 - Codex: `codex plugin marketplace add ./skill`, then `codex plugin add cresa-one@cresa-one`. The `setup` skill is the onboarding skill. Start a new task after installing.
 - Cursor: copy `plugins/cresa-one` to `~/.cursor/plugins/local/cresa-one`, reload, and install it from Customize.
 
-The Open / Update / Copy buttons on the Site card ship in the MCP Worker. They show up at `https://mcp.cresa.one/mcp` after `pnpm release` in `cresa-one-mcp`. Until that deploy, the setup skill's text steps are the first run. This repository does not deploy the Worker.
+The Open / Update / Copy buttons on the Site card ship in the MCP Worker at `https://mcp.cresa.one/mcp`, not in this package. Hosts without MCP Apps follow the setup skill's text steps instead. This repository does not deploy the Worker.
 
 ## Links
 

@@ -49,9 +49,17 @@ codex plugin marketplace upgrade cresa-one
 codex plugin add cresa-one@cresa-one
 ```
 
+## Claude app plugin (chat and Cowork)
+
+In claude.ai or the Claude desktop app, open **Customize > Plugins**, select **Add > Add marketplace**, enter `cresadotone/skill`, then add **cresa.one**. Skills load in chat and Cowork. The remote MCP server is listed under **Connectors** on the plugin's page; connect it there if Claude has not already asked you to sign in. Cowork also loads the `publisher` agent and the session hook, which chat skips. The plugin then reaches Claude Code on the same account as a synced plugin.
+
+## ChatGPT plugin
+
+ChatGPT and Codex share one plugin directory. Until cresa.one is listed there, upload a zip of `plugins/cresa-one` from **Plugins > Add ZIP file** on ChatGPT web (that copy does not update itself), or have a workspace admin import this repository's marketplace from GitHub. Connect the MCP server when ChatGPT asks. Bundled skills load in new chats.
+
 ## Cursor plugin
 
-Cursor loads this repository through `.cursor-plugin/plugin.json` at the repo root and through `.cursor-plugin/marketplace.json`. Those manifests point at the same skills, status command, publisher agent, publishing rule, hook, and MCP config as the package. One install includes the skills and the remote MCP server. The MCP server is remote, so the package does not use `${PLUGIN_ROOT}` and does not declare a token variable. Cursor does not expand `${PLUGIN_ROOT}`; when a path is required it expands `${CURSOR_PLUGIN_ROOT}`.
+Cursor loads this repository through `.cursor-plugin/plugin.json` at the repo root and through `.cursor-plugin/marketplace.json`. Those manifests point at the same skills, status command, publisher agent, publishing rule, hook, and MCP config as the package. One install includes the skills and the remote MCP server, which Cursor discovers in the package's `mcp.json`. If Cursor shows no cresa-one server after install, add `https://mcp.cresa.one/mcp` in Cursor's MCP settings. The MCP server is remote, so the package does not use `${PLUGIN_ROOT}` and does not declare a token variable. Cursor does not expand `${PLUGIN_ROOT}`; when a path is required it expands `${CURSOR_PLUGIN_ROOT}`.
 
 From a checkout of this repo, copy `plugins/cresa-one` to `~/.cursor/plugins/local/cresa-one`, reload Cursor, and confirm it in Customize. That folder is also a complete plugin on its own (root `plugin.json`, `.cursor-plugin/plugin.json`, and `mcp.json`). Sign in when Cursor asks.
 

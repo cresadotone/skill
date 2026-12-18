@@ -175,6 +175,102 @@
         "app"
       ],
       "hosts": null
+    },
+    {
+      "name": "search",
+      "section": "Runtime",
+      "defaultUserPermission": "ask",
+      "taskSupport": "forbidden",
+      "visibility": null,
+      "hosts": null
+    },
+    {
+      "name": "describe",
+      "section": "Runtime",
+      "defaultUserPermission": "ask",
+      "taskSupport": "forbidden",
+      "visibility": null,
+      "hosts": null
+    },
+    {
+      "name": "execute",
+      "section": "Runtime",
+      "defaultUserPermission": "ask",
+      "taskSupport": "forbidden",
+      "visibility": null,
+      "hosts": null
+    },
+    {
+      "name": "approve",
+      "section": "Runtime",
+      "defaultUserPermission": "ask",
+      "taskSupport": "forbidden",
+      "visibility": null,
+      "hosts": null
+    },
+    {
+      "name": "reject",
+      "section": "Runtime",
+      "defaultUserPermission": "ask",
+      "taskSupport": "forbidden",
+      "visibility": null,
+      "hosts": null
+    },
+    {
+      "name": "rollback",
+      "section": "Runtime",
+      "defaultUserPermission": "ask",
+      "taskSupport": "forbidden",
+      "visibility": null,
+      "hosts": null
+    },
+    {
+      "name": "pending",
+      "section": "Runtime",
+      "defaultUserPermission": "ask",
+      "taskSupport": "forbidden",
+      "visibility": null,
+      "hosts": null
+    },
+    {
+      "name": "history",
+      "section": "Runtime",
+      "defaultUserPermission": "ask",
+      "taskSupport": "forbidden",
+      "visibility": null,
+      "hosts": null
+    },
+    {
+      "name": "snippets",
+      "section": "Runtime",
+      "defaultUserPermission": "ask",
+      "taskSupport": "forbidden",
+      "visibility": null,
+      "hosts": null
+    },
+    {
+      "name": "save_snippet",
+      "section": "Runtime",
+      "defaultUserPermission": "ask",
+      "taskSupport": "forbidden",
+      "visibility": null,
+      "hosts": null
+    },
+    {
+      "name": "delete_snippet",
+      "section": "Runtime",
+      "defaultUserPermission": "ask",
+      "taskSupport": "forbidden",
+      "visibility": null,
+      "hosts": null
+    },
+    {
+      "name": "show_site",
+      "section": "Runtime",
+      "defaultUserPermission": "ask",
+      "taskSupport": "forbidden",
+      "visibility": null,
+      "hosts": null
     }
   ]
 }

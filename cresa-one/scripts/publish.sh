@@ -76,7 +76,7 @@ Options:
   --allow-noncresaone-base-url
                          Allow auth requests to non-default API base URL
 USAGE
-  exit 1
+  exit "${1:-1}"
 }
 
 die() { echo "error: $1" >&2; exit 1; }
@@ -153,7 +153,7 @@ while [[ $# -gt 0 ]]; do
     --spa)          SPA_MODE="true"; shift ;;
     --from-drive)   require_flag_value "$1" "${2:-}"; FROM_DRIVE="$2"; shift 2 ;;
     --version)      require_flag_value "$1" "${2:-}"; DRIVE_VERSION="$2"; shift 2 ;;
-    --help|-h)      usage ;;
+    --help|-h)      usage 0 ;;
     -*)             die "unknown option: $1" ;;
     *)              [[ -z "$TARGET" ]] && TARGET="$1" || die "unexpected argument: $1"; shift ;;
   esac

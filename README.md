@@ -6,6 +6,17 @@ Publish Sites with verified access, metadata, and share cards. Keep project file
 
 Marketplace install instructions below apply after this release reaches the public mirror. To preview an unreleased branch, use the local checkout instructions.
 
+The plugin and hosted services update separately. Check the connected server version and verify each result. Older servers can report an accepted upload before bytes transfer or list invitees without sending mail.
+
+The [Privacy](https://cresa.one/privacy) page requires the updated web app. If unavailable, review the permission summary below before connecting.
+
+## Choose a workflow
+
+- Offline preparation uses `ship.sh --dry-run` with local dependencies. Skip sign-in, update checks and uploading.
+- For live MCP tools connect to `https://mcp.cresa.one/mcp` over Streamable HTTP. Use client OAuth for read-only or full access. Connection alone never authorizes a publish. A welcome Site is optional and requires a request.
+- Shell helpers and REST use separate API credentials for account operations. Never paste keys into chat.
+- Use `tools/list` for 32 named tools. 26 are visible to the model and six are reserved for MCP Apps. Code Mode uses `search`, `describe` and `execute`. There is no `call_tool_chain`. For a read-only example pass `async () => { const r = await cresa.listSites({}); return r.publishes.map((s) => s.slug); }` as `code`.
+
 ## Claude Code plugin
 
 ```text
@@ -25,7 +36,9 @@ The plugin ships focused skills that share one bundled runtime:
 | `/cresa-one:domains` | Connect custom domains with automatic HTTPS and manage the handle and path links |
 | `/cresa-one:site-data` | Collect form records with Site Data and forward protected paths with proxy routes |
 | `/cresa-one:cresa-one` | The complete core skill and shared runtime |
-| `/cresa-one:setup` | First run: permissions, sign-in, one Site, an update of that same link, and a copy-link close |
+| `/cresa-one:setup` | Connect through OAuth and optionally publish a requested first Site |
+| `/cresa-one:creating-sites` | Publish and update one HTML Site in place with CreateSite and EditSite, then files, skills, lead capture, and view alerts |
+| `/cresa-one:saving-notes` | Save, update, find, and delete private Markdown notes in the default Drive with SaveNote, UpdateNote, GetNotes, and DeleteNote |
 
 `/cresa-one:status` shows bundled versions and helper paths. Agents also choose these skills automatically from the request. Update through the plugin manager:
 
@@ -42,7 +55,7 @@ codex plugin marketplace add cresadotone/skill
 codex plugin add cresa-one@cresa-one
 ```
 
-The plugin appears as **cresa.one**, with prompt starters, a composer icon, the existing logo, and three preview screenshots. Codex reads root `plugin.json` and `mcp.json`. Sign-in for the bundled MCP server is OAuth dynamic client registration. The `setup` skill is the onboarding skill: it states what the connection can read, change, and send, publishes one Site, then updates that same link. `show_site` draws an MCP Apps card on hosts that support it and returns the same JSON everywhere else. Pass `onboarding: true` for the first-run stepper. Start a new task after installing or updating to load the new skills. Lifecycle hooks in this package make it ineligible for the public OpenAI plugin directory until `hooks/` is removed.
+Codex reads `.codex-plugin/plugin.json` and `.mcp.json` inside `plugins/cresa-one/`. The native loader also discovers the SessionStart hook. Keep portable descriptors separate. A root `plugin.json` can shadow the native manifest. Verify 11 skills, one server and one hook after updating. OAuth uses the client sign-in store.
 
 ```bash
 codex plugin marketplace upgrade cresa-one
@@ -55,13 +68,13 @@ In claude.ai or the Claude desktop app, open **Customize > Plugins**, select **A
 
 ## ChatGPT plugin
 
-ChatGPT and Codex share one plugin directory. Until cresa.one is listed there, upload a zip of `plugins/cresa-one` from **Plugins > Add ZIP file** on ChatGPT web (that copy does not update itself), or have a workspace admin import this repository's marketplace from GitHub. Connect the MCP server when ChatGPT asks. Bundled skills load in new chats.
+For clients that accept a portable ZIP, put `portable/plugin.json` and `portable/mcp.json` at the archive root alongside `assets/`, `skills/` and `README.md` from `plugins/cresa-one/`. Maintainers can build it from the product repo with `python3 scripts/sync-skill.py --portable-zip /tmp/cresa-one.zip` using a new output path. Upload through the client's plugin manager if available. Verify OAuth and tool discovery after import.
 
 ## Cursor plugin
 
 Cursor loads this repository through `.cursor-plugin/plugin.json` at the repo root and through `.cursor-plugin/marketplace.json`. Those manifests point at the same skills, status command, publisher agent, publishing rule, hook, and MCP config as the package. One install includes the skills and the remote MCP server, which Cursor discovers in the package's `mcp.json`. If Cursor shows no cresa-one server after install, add `https://mcp.cresa.one/mcp` in Cursor's MCP settings. The MCP server is remote, so the package does not use `${PLUGIN_ROOT}` and does not declare a token variable. Cursor does not expand `${PLUGIN_ROOT}`; when a path is required it expands `${CURSOR_PLUGIN_ROOT}`.
 
-From a checkout of this repo, copy `plugins/cresa-one` to `~/.cursor/plugins/local/cresa-one`, reload Cursor, and confirm it in Customize. That folder is also a complete plugin on its own (root `plugin.json`, `.cursor-plugin/plugin.json`, and `mcp.json`). Sign in when Cursor asks.
+From a checkout of this repo, copy `plugins/cresa-one` to `~/.cursor/plugins/local/cresa-one`, reload Cursor, and confirm it in Customize. That folder is also a complete plugin on its own (`.cursor-plugin/plugin.json` and `mcp.json`). Sign in when Cursor asks.
 
 Claude Code and Codex marketplaces install the same self-contained `plugins/cresa-one/` package. It includes the canonical skill and runtime under `skills/cresa-one/`, the focused skills beside it (each one `SKILL.md` that runs `../cresa-one/scripts/`), matching assets, a plugin-specific status command, and the remote MCP server. Plugin release metadata lives in [plugin.config.json](plugin.config.json); skill versions are tracked separately.
 
@@ -140,7 +153,7 @@ Full documentation: **https://cresa.one/docs**
 
 ## Complete Site publishing
 
-Version 1.29.0 includes `ship.sh`, `site-health.sh`, `inject-meta.py`, `og-card.py`, and `reference/ship.md` in every install and portable archive. For authenticated HTML Sites:
+Version 1.30.0 includes `ship.sh`, `site-health.sh`, `inject-meta.py`, `og-card.py`, and `reference/ship.md` in every install and portable archive. For authenticated HTML Sites:
 
 ```bash
 bash ./cresa-one/scripts/ship.sh ./site --slug market-rent-calculator \
@@ -170,7 +183,7 @@ The skill also teaches agents to:
 
 ## Remote MCP server
 
-The plugin install connects the remote MCP server at `https://mcp.cresa.one/mcp` (Streamable HTTP). Sign in with an emailed cresa.one code. The plugin asks for read and write. The consent page lets you grant read-only instead, and a later change asks you to allow writes. Claude Code reads `.mcp.json` and then `/mcp`. Codex reads the auth block in `mcp.json` (OAuth, dynamic client registration). Cursor reads the same `mcp.json`. The package contains no API key or token. The connection is a revocable API key whose secret stays in the client. Clients that only have the standalone skill, such as Claude.ai, still add the URL as a custom connector. Deletes, access changes, and other sensitive actions wait for a person to approve them.
+The plugin configures the remote MCP server at `https://mcp.cresa.one/mcp` (Streamable HTTP). Sign in with an emailed cresa.one code. The plugin asks for read and write. The consent page lets you grant read-only instead, and a later change asks you to allow writes. Claude Code reads `.mcp.json` and then `/mcp`. Codex reads `.mcp.json` with OAuth discovery. Cursor reads `mcp.json`. The package contains no API key or token. The connection is a revocable API key whose secret stays in the client. Clients that only have the standalone skill, such as Claude.ai, still add the URL as a custom connector. Deletes, access changes, and other sensitive actions wait for a person to approve them.
 
 ## Site Metadata
 

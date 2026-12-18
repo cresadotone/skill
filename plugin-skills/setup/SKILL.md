@@ -14,7 +14,7 @@ description: >-
 
 ## First run
 
-Do these steps in order. Finish each one before the next. Do not open with a questionnaire. Use the person's name or project when this conversation already has it. When it does not, write a short welcome and continue.
+For an offline request, skip all setup steps and use the publish skill with `--dry-run`. For connection only, finish step 1 and stop. Continue to step 2 only when the person explicitly requests a live publish. Use their requested files or page. Create a welcome example only if they ask for one.
 
 ### 1. Explain, then connect
 
@@ -24,9 +24,9 @@ Read `{core}/SKILL.md` section "Remote MCP server" and the MCP resource `cresa:/
 
 ### 2. Publish one real Site
 
-Write one self-contained `index.html`. Use only facts you already have. Do not invent a company, a customer, or a metric. Title it with their name when you know it, otherwise "Your first cresa.one Site". Say that this link can be updated in place, that access can be gated later, and that private files belong in a Drive.
+For an explicitly requested example, write one self-contained `index.html`. Use only supplied facts. Explain who can view the URL and which files belong in a private Drive.
 
-Publish with `CreateSite`. The first call sends `intent` only and returns `intentId`. The second call sends `html`, that `intentId`, and, when you know it, `title`. It returns `url` and `shareId`. If the connection is read-only, ask them to allow changes and publish after they do. Keep the returned URL. Every later step uses that same URL.
+Publish with `CreateSite`. The first call sends `intent` alone for workspace guidance and returns a single-use `intentId`. Use it once within 30 minutes even if an older server permits reuse. Request a fresh ID after an unsuccessful attempt. The second call sends `html`, that `intentId`, and, when you know it, `title`. It returns `url` and `shareId`. A read-only connection needs write access before an authorized publish. Keep the returned URL. Every later step uses that same URL.
 
 For a rehearsal with no network, follow the publish skill and add `--dry-run`, and say that the live link still needs sign-in.
 

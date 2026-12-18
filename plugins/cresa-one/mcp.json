@@ -3,21 +3,7 @@
   "mcpServers": {
     "cresa-one": {
       "type": "streamable-http",
-      "url": "https://mcp.cresa.one/mcp",
-      "extensions": {
-        "com.openai": {
-          "auth": {
-            "type": "oauth",
-            "client": {
-              "mode": "dcr"
-            },
-            "baseScopes": [
-              "cresa:read",
-              "cresa:write"
-            ]
-          }
-        }
-      }
+      "url": "https://mcp.cresa.one/mcp"
     }
   }
 }

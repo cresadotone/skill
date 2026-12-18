@@ -6,7 +6,7 @@ allowed-tools: ["Bash"]
 
 # cresa.one Command
 
-Run this preflight first, before responding to the user. It checks the installed cresa.one skill against live metadata and automatically updates through the hosted installer when a newer version is available. It picks the installer for the platform: `install.ps1` through PowerShell on Windows (Git Bash, MSYS2, or Cygwin), `install.sh` everywhere else.
+For offline work, help or a dry run, skip this entire preflight. Use the installed skill locally and stop after checking the requested outputs. For online use run this preflight first. It checks the installed cresa.one skill against live metadata and automatically updates through the hosted installer when a newer version is available. It picks the installer for the platform: `install.ps1` through PowerShell on Windows (Git Bash, MSYS2, or Cygwin), `install.sh` everywhere else.
 
 ```bash
 set -euo pipefail

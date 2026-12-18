@@ -20,7 +20,10 @@ metadata:
 This plugin skill shares one runtime with the core `cresa-one` skill: `../cresa-one/` relative to this skill's directory (Claude Code: `${CLAUDE_SKILL_DIR}/../cresa-one`). Below, `{core}` means that directory's absolute path. Do not copy helpers elsewhere.
 
 - Run helpers with `bash`, for example `bash {core}/scripts/publish.sh --help`. On Windows use Git Bash; from PowerShell: `& "$env:ProgramFiles\Git\bin\bash.exe" {core}/scripts/publish.sh --help`.
-- Credentials: `$CRESAONE_API_KEY` or `~/.cresaone/credentials`. For raw API calls, load the key once with `export CRESAONE_API_KEY="${CRESAONE_API_KEY:-$(tr -d '[:space:]' < ~/.cresaone/credentials)}"`. With no key, follow "Getting an API key" in `{core}/SKILL.md`. Never print keys or credential files.
+- Offline preparation, help and `--dry-run` skip sign-in, version checks, setup and uploads. Use locally installed dependencies or a supplied share card. Stop after checking the requested files.
+- For remote tools, connect `https://mcp.cresa.one/mcp` using the client's OAuth store. Explain permissions before sign-in. Sign-in alone never authorizes publication. If the user only asked to connect, stop after verifying the connection.
+- Direct REST and local helpers use separate credentials. For account operations use `$CRESAONE_API_KEY` or `~/.cresaone/credentials`. Load credentials only for a requested live operation. Never print or request secrets in chat.
+- On MCP versions before 0.5.0 or when the version is unknown, use the local publishing helpers for file transfers and edits. Always verify the saved file or live page. An upload URL alone proves no transfer. If the API omits `notifications.queued`, report invite delivery unverified even when `sent` lists recipients.
 - Rules for version checks, reporting, and anything this page does not cover live in `{core}/SKILL.md`. Current product docs: https://cresa.one/docs. If docs and live API behavior disagree, trust the live API.
 
 `API=https://cresa.one/api/v1` and `AUTH="authorization: Bearer $CRESAONE_API_KEY"` in the examples. Read https://cresa.one/docs#custom-domains and the request schemas in https://cresa.one/openapi.json before changing domains, handles, or links; handle and link field names below are a starting point.
@@ -49,7 +52,7 @@ curl -sS "$API/domains/docs.example.com" -H "$AUTH"    # status, refreshed at mo
 ## Handle and links
 
 - Handle: `GET`, `POST`, `PATCH`, or `DELETE $API/handle` (body fields `handle` or `username`).
-- Links mount a Site at a path on the handle or a custom domain: `GET` or `POST $API/links` (body requires `slug`; also `location`, `mount_path`, `domain`, or `namespace_id`), then `GET`, `PATCH`, or `DELETE $API/links/{location}`.
+- Create a handle first. POST `$API/links` with `slug` and optionally `location` (or `mount_path`). GET the returned URL and verify the 307 redirect to the Site and the final access gate or content. The longest matching path wins and preserves the suffix and query. A link has no URL until a handle exists. Use `$API/domains` for custom domains. Read, change or remove a link at `$API/links/{location}` with the location URL-encoded.
 
 ## Verify
 

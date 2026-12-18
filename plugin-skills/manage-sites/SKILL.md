@@ -43,7 +43,7 @@ Tags fully replace the old list. `--ttl {seconds}` changes expiry; `--spa` enabl
 
 ## Roll back a bad publish
 
-Every finalized publish is kept. Roll back instead of re-uploading old files:
+When pruning is enabled, the live version, the 10 most recent finalized versions and any finalized version created or last live within 30 days are protected. Older versions, abandoned versions and pending uploads older than 7 days can be permanently removed. List versions before rollback. Keep separate backups. Roll back instead of re-uploading old files:
 
 ```bash
 curl -sS "$API/publish/{slug}/versions" -H "$AUTH" | jq '.versions[] | {id,createdAt,fileCount,isCurrent}'

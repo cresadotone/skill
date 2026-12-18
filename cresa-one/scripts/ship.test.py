@@ -148,6 +148,33 @@ class ShipTests(unittest.TestCase):
         self.events = [json.loads(line) for line in (self.root / "events.jsonl").read_text().splitlines()] if (self.root / "events.jsonl").exists() else []
         return result
 
+    def test_system_and_path_bash_dry_run_writes_all_deliverables(self):
+        card = self.root / "card.png"
+        import struct
+        import zlib
+        def chunk(name, data):
+            return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+        card.write_bytes(bytes.fromhex("89504e470d0a1a0a")
+                         + chunk(b"IHDR", struct.pack(">IIBBBBB", 1200, 630, 8, 0, 0, 0, 0))
+                         + chunk(b"IDAT", zlib.compress(bytes(1201 * 630))) + chunk(b"IEND", b""))
+        for index, shell in enumerate(sorted({"/bin/bash", shutil.which("bash") or "/bin/bash"})):
+            if not Path(shell).exists():
+                continue
+            with self.subTest(shell=shell):
+                for name in ("ship", "publish", "drive", "site-health"):
+                    script = SCRIPTS / (name + ".sh")
+                    subprocess.run([shell, "-n", script], check=True)
+                    subprocess.run([shell, script, "--help"], capture_output=True, check=True, env=self.env)
+                out = self.root / f"dry-{index}"
+                result = subprocess.run([shell, SCRIPTS / "ship.sh", self.site, "--dry-run",
+                    "--slug", "demo-site", "--title", "Demo", "--description",
+                    "A safe description for the offline regression fixture.", "--og", card,
+                    "--out", out], capture_output=True, text=True, env=self.env, cwd=self.root)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(json.loads((out / "ship-report.json").read_text())["dryRun"])
+                self.assertIn("Secret body", (out / "index.html").read_text())
+                self.assertEqual((out / "og.png").read_bytes(), card.read_bytes())
+
     def test_publish_is_told_to_require_auth(self):
         self.run_ship()
         upload = next(e for e in self.events if e["kind"] == "upload")

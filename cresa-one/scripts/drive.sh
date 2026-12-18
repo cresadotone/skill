@@ -42,7 +42,7 @@ Drive tokens:
   driveId from the hand-off block, for example:
     CRESAONE_DRIVE_TOKEN=cdt_... drive.sh ls <driveId> notes/
 USAGE
-  exit 1
+  exit "${1:-1}"
 }
 
 die() { echo "error: $1" >&2; exit 1; }
@@ -91,7 +91,7 @@ while [[ $# -gt 0 ]]; do
     --token) DRIVE_TOKEN="$2"; shift 2 ;;
     --base-url) BASE_URL="$2"; shift 2 ;;
     --allow-noncresaone-base-url) ALLOW_NON_CRESAONE_BASE_URL=1; shift ;;
-    --help|-h) usage ;;
+    --help|-h) usage 0 ;;
     --*) die "unknown global option: $1" ;;
     *) break ;;
   esac

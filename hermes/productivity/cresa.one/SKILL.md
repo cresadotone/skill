@@ -14,7 +14,7 @@ description: >
   to "password protect this site", "make this site private", "share this
   site with only certain people", "collect emails before viewing", "who viewed
   my site", "roll back my site", or "act on viewer comments".
-version: 1.29.0
+version: 1.30.0
 author: cresa.one
 license: MIT
 prerequisites:
@@ -59,6 +59,8 @@ hermes skills install cresadotone/skill/hermes/productivity/cresa.one
 or via the well-known endpoint: `hermes skills install well-known:https://cresa.one/.well-known/skills/cresa.one`. If the user also keeps a Claude Code global install (`~/.claude/skills/cresa-one` exists), offer to refresh it too with `npx skills add cresadotone/skill --skill cresa-one -g` (preferred) or `curl -fsSL https://cresa.one/install.sh | bash` (Windows PowerShell: `irm https://cresa.one/install.ps1 | iex`). After updating, re-read the new skill file before continuing the task.
 
 ## Current docs
+
+For offline preparation and `--dry-run` skip version checks, setup, sign-in and publishing. Use local dependencies. Check requested outputs before reporting success. For a connection-only request stop after sign-in. A live publish requires its own request.
 
 **Before answering questions about cresa.one capabilities, features, or workflows, read the current docs:**
 
@@ -343,7 +345,7 @@ To discard an obsolete upload after owner approval, call `POST /api/v1/publish/{
 
 ## Roll back to an earlier version
 
-Every finalized publish is kept as a version. After a bad publish, roll back instead of re-uploading old files:
+When pruning is enabled, the live version, the 10 most recent finalized versions and any finalized version created or last live within 30 days are protected. Older versions, abandoned versions and pending uploads older than 7 days can be permanently removed. List versions before rollback. Keep separate backups. After a bad publish, roll back instead of re-uploading old files:
 
 ```bash
 curl -sS "https://cresa.one/api/v1/publish/{slug}/versions" \
@@ -835,6 +837,8 @@ The user connects it:
 Sign-in uses the same emailed cresa.one code. The plugin files contain no API key. Each connection gets its own API key, named `MCP: <client>` under API keys in the dashboard. The secret stays in the connection. You never see or paste it. Revoking that key disconnects the client.
 
 The plugin asks for read and write. The consent page lets you grant read-only instead, and a later change asks you to allow writes. The consent page asks what the connection may do: **Read and make changes** (the default) or **Read only**. A read-only connection can read the account and run code that only reads. A write is refused before it is sent, and the client can ask the user to allow changes by signing in again.
+
+MCP exposes 32 named tools. 26 are model-facing and six require an MCP Apps host. Code Mode uses `execute` with an async function, for example `async () => { const r = await cresa.listSites({}); return r.publishes.map((s) => s.slug); }`. No `call_tool_chain` is registered.
 
 The server's tools are `search`, `describe`, `execute`, `show_site`, `snippets`, `save_snippet`, `delete_snippet`, `approve`, `reject`, `pending`, `history`, `rollback`, `ShowContent`, `manage_files`, `GetNotes`, `GetSite`, `get_skills`, `search_skill_library`, `CreateSite`, `DeleteNote`, `EditSite`, `SaveNote`, `UpdateNote`, `manage_sites`, `manage_skill`, `submit_feedback`, `complete_upload`, `create_presigned_upload`, `fetch_site_html`, `get_image_gallery`, `inline_edit_site`, and `notify_made_with_send_click`. CreateSite and EditSite publish HTML and keep the same URL. SaveNote, GetNotes, UpdateNote, and DeleteNote keep private Drive notes. App-only tools are hidden from the model.
 

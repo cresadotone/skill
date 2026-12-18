@@ -22,7 +22,10 @@ metadata:
 This plugin skill shares one runtime with the core `cresa-one` skill: `../cresa-one/` relative to this skill's directory (Claude Code: `${CLAUDE_SKILL_DIR}/../cresa-one`). Below, `{core}` means that directory's absolute path. Do not copy helpers elsewhere.
 
 - Run helpers with `bash`, for example `bash {core}/scripts/publish.sh --help`. On Windows use Git Bash; from PowerShell: `& "$env:ProgramFiles\Git\bin\bash.exe" {core}/scripts/publish.sh --help`.
-- Credentials: `$CRESAONE_API_KEY` or `~/.cresaone/credentials`. For raw API calls, load the key once with `export CRESAONE_API_KEY="${CRESAONE_API_KEY:-$(tr -d '[:space:]' < ~/.cresaone/credentials)}"`. With no key, follow "Getting an API key" in `{core}/SKILL.md`. Never print keys or credential files.
+- Offline preparation, help and `--dry-run` skip sign-in, version checks, setup and uploads. Use locally installed dependencies or a supplied share card. Stop after checking the requested files.
+- For remote tools, connect `https://mcp.cresa.one/mcp` using the client's OAuth store. Explain permissions before sign-in. Sign-in alone never authorizes publication. If the user only asked to connect, stop after verifying the connection.
+- Direct REST and local helpers use separate credentials. For account operations use `$CRESAONE_API_KEY` or `~/.cresaone/credentials`. Load credentials only for a requested live operation. Never print or request secrets in chat.
+- On MCP versions before 0.5.0 or when the version is unknown, use the local publishing helpers for file transfers and edits. Always verify the saved file or live page. An upload URL alone proves no transfer. If the API omits `notifications.queued`, report invite delivery unverified even when `sent` lists recipients.
 - Rules for version checks, reporting, and anything this page does not cover live in `{core}/SKILL.md`. Current product docs: https://cresa.one/docs. If docs and live API behavior disagree, trust the live API.
 
 `API=https://cresa.one/api/v1` and `AUTH="authorization: Bearer $CRESAONE_API_KEY"` in the examples. All calls are owner-only.
@@ -73,7 +76,7 @@ Field `type` is `text`, `email`, `tel`, or `url`; `key` is lowercase snake_case 
 
 Open to anyone with the link: `-d '{"mode":"anyone_with_link"}'` on the same endpoint.
 
-Invite people already on the allowlist: `POST $API/publish/{slug}/access/invites` with `{"emails":["person@example.com"]}`. Report `sent`, `failed`, and `skipped` (not allowed) from the response. Domain rules do not send invites.
+Invite people already on the allowlist: `POST $API/publish/{slug}/access/invites` with `{"emails":["person@example.com"]}`. Read `notifications`. When `notifications.queued` exists, `sent` confirms provider submission only. Inbox delivery remains unverified. Separate `queued`, `failed` and `skipped` (outside the allowlist). A successful access update alone confirms no delivery. Domain rules do not send invites.
 
 For a new protected Site, `ship.sh --access password|restricted` sets access before any content upload (`publish` skill). Republishing with `ship.sh` keeps an existing lead gate.
 

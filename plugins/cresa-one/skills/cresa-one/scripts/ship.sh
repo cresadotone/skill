@@ -355,7 +355,7 @@ if [[ "$EMAIL_SAFE" -eq 1 ]]; then
 import json, re, sys
 from pathlib import Path
 stage = Path(sys.argv[1])
-EMAIL = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+")
+EMAIL = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+")
 TOKEN = re.compile(r"(<!--.*?-->|<script\b[^>]*>.*?</script\s*>|<style\b[^>]*>.*?</style\s*>|<[A-Za-z/!?][^>]*>)", re.S | re.I)
 HREF = re.compile(r"(\bhref\s*=\s*)([\"']?)mailto:([^\"'\s>]*)", re.I)
 def fix_text(text, count):

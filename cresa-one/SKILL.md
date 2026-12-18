@@ -19,7 +19,9 @@ description: >
 
 # cresa.one
 
-**Skill version: 1.29.0**
+**Skill version: 1.30.0**
+
+On MCP versions before 0.5.0 or when the version is unknown, use the local publishing helpers for file transfers and edits. Always verify the saved file or live page. An upload URL alone proves no transfer. If the API omits `notifications.queued`, report invite delivery unverified even when `sent` lists recipients.
 
 cresa.one lets agents publish websites and store private files in cloud Drives.
 
@@ -36,9 +38,9 @@ For repo-pinned/project-local installs, run the same command without `-g`.
 
 For Claude Code/Cowork fallback installs, use `curl -fsSL https://cresa.one/install.sh | bash` on macOS and Linux, or `irm https://cresa.one/install.ps1 | iex` in PowerShell on Windows. Both also install `/cresa-one` at `~/.claude/commands/cresa-one.md` (`%USERPROFILE%\.claude\commands\cresa-one.md` on Windows). Run in Git Bash, `install.sh` hands off to `install.ps1`.
 
-The Claude Code and Codex plugin (marketplace `cresadotone/skill`, plugin `cresa-one@cresa-one`) bundles this skill plus focused skills for publishing, managing Sites, health checks, access control, Drives, domains, and Site Data. Update plugins through the platform's plugin manager; these installers manage only the standalone skill.
+The Claude Code, Codex and Cursor plugin (marketplace `cresadotone/skill`, plugin `cresa-one@cresa-one`) bundles 11 skills. This core guide shares helpers with `setup`, `creating-sites`, `saving-notes`, `publish`, `manage-sites`, `site-health`, `site-access`, `drive`, `domains` and `site-data`. Update plugins through the platform's plugin manager; these installers manage only the standalone skill.
 
-When `/cresa-one` is typed, the command checks `https://cresa.one/api/skill/version`. If a newer skill version exists, it automatically runs the hosted installer for the platform (`install.ps1` through PowerShell on Windows, `install.sh` elsewhere) before continuing, so local skill files, helpers, bundled `jq`, and the slash command update together.
+For online use, the `/cresa-one` command checks `https://cresa.one/api/skill/version`. If a newer skill version exists, it automatically runs the hosted installer for the platform (`install.ps1` through PowerShell on Windows, `install.sh` elsewhere) before continuing, so local skill files, helpers, bundled `jq`, and the slash command update together.
 
 Every fallback install/update also packages the installed skill into portable archives under `~/.claude/skills/cresa-one/packages/`:
 
@@ -47,7 +49,9 @@ Every fallback install/update also packages the installed skill into portable ar
 
 When installer output includes `present files to the user`, present files to the user using the local environment's file presentation/attachment mechanism. These archives are for quick import into apps such as Claude Desktop, Codex, and other skill-compatible clients.
 
-## Version check and self-update (every use)
+## Version check and self-update (online use only)
+
+Skip this section for offline preparation, help and dry runs.
 
 At the first cresa.one skill use in a conversation, check for updates before starting heavy work:
 
@@ -74,6 +78,8 @@ If they accept, detect the current environment and update accordingly:
 3. **Unknown environment**: ask the user where the skill is running, then follow the matching path above.
 
 ## Current docs
+
+For offline preparation and `--dry-run` skip version checks, setup, sign-in and publishing. Use local dependencies. Check requested outputs before reporting success. For a connection-only request stop after sign-in. A live publish requires its own request.
 
 **Before answering questions about cresa.one capabilities, features, or workflows, read the current docs:**
 
@@ -358,7 +364,7 @@ To discard an obsolete upload after owner approval, call `POST /api/v1/publish/{
 
 ## Roll back to an earlier version
 
-Every finalized publish is kept as a version. After a bad publish, roll back instead of re-uploading old files:
+When pruning is enabled, the live version, the 10 most recent finalized versions and any finalized version created or last live within 30 days are protected. Older versions, abandoned versions and pending uploads older than 7 days can be permanently removed. List versions before rollback. Keep separate backups. After a bad publish, roll back instead of re-uploading old files:
 
 ```bash
 curl -sS "https://cresa.one/api/v1/publish/{slug}/versions" \
@@ -850,6 +856,8 @@ The user connects it:
 Sign-in uses the same emailed cresa.one code. The plugin files contain no API key. Each connection gets its own API key, named `MCP: <client>` under API keys in the dashboard. The secret stays in the connection. You never see or paste it. Revoking that key disconnects the client.
 
 The plugin asks for read and write. The consent page lets you grant read-only instead, and a later change asks you to allow writes. The consent page asks what the connection may do: **Read and make changes** (the default) or **Read only**. A read-only connection can read the account and run code that only reads. A write is refused before it is sent, and the client can ask the user to allow changes by signing in again.
+
+MCP exposes 32 named tools. 26 are model-facing and six require an MCP Apps host. Code Mode uses `execute` with an async function, for example `async () => { const r = await cresa.listSites({}); return r.publishes.map((s) => s.slug); }`. No `call_tool_chain` is registered.
 
 The server's tools are `search`, `describe`, `execute`, `show_site`, `snippets`, `save_snippet`, `delete_snippet`, `approve`, `reject`, `pending`, `history`, `rollback`, `ShowContent`, `manage_files`, `GetNotes`, `GetSite`, `get_skills`, `search_skill_library`, `CreateSite`, `DeleteNote`, `EditSite`, `SaveNote`, `UpdateNote`, `manage_sites`, `manage_skill`, `submit_feedback`, `complete_upload`, `create_presigned_upload`, `fetch_site_html`, `get_image_gallery`, `inline_edit_site`, and `notify_made_with_send_click`. CreateSite and EditSite publish HTML and keep the same URL. SaveNote, GetNotes, UpdateNote, and DeleteNote keep private Drive notes. App-only tools are hidden from the model.
 

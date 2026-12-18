@@ -41,7 +41,7 @@ curl -sS "$API/domains/docs.example.com" -H "$AUTH"    # status, refreshed at mo
 ## Handle and links
 
 - Handle: `GET`, `POST`, `PATCH`, or `DELETE $API/handle` (body fields `handle` or `username`).
-- Links mount a Site at a path on the handle or a custom domain: `GET` or `POST $API/links` (body requires `slug`; also `location`, `mount_path`, `domain`, or `namespace_id`), then `GET`, `PATCH`, or `DELETE $API/links/{location}`.
+- Create a handle first. POST `$API/links` with `slug` and optionally `location` (or `mount_path`). GET the returned URL and verify the 307 redirect to the Site and the final access gate or content. The longest matching path wins and preserves the suffix and query. A link has no URL until a handle exists. Use `$API/domains` for custom domains. Read, change or remove a link at `$API/links/{location}` with the location URL-encoded.
 
 ## Verify
 

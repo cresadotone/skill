@@ -10,7 +10,7 @@ description: >-
 
 {{RUNTIME}}
 
-This is the cresa.one equivalent of Send's saving-notes skill. Notes are private Drive files under `notes/`. They are not public Sites.
+Notes are private files under `notes/` on the default Drive. Read by `noteId` for an exact match. Keep both the ID and latest revision for later edits.
 
 - `SaveNote` writes a Markdown note and returns `noteId` plus a `revision`.
 - `UpdateNote` needs that `noteId` and `expectedRevision`. It pauses for approval.

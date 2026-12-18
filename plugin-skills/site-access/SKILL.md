@@ -65,7 +65,7 @@ Field `type` is `text`, `email`, `tel`, or `url`; `key` is lowercase snake_case 
 
 Open to anyone with the link: `-d '{"mode":"anyone_with_link"}'` on the same endpoint.
 
-Invite people already on the allowlist: `POST $API/publish/{slug}/access/invites` with `{"emails":["person@example.com"]}`. Read `notifications`. When `notifications.queued` exists, `sent` confirms provider submission only. Inbox delivery remains unverified. Separate `queued`, `failed` and `skipped` (outside the allowlist). A successful access update alone confirms no delivery. Domain rules do not send invites.
+Invite people already on the allowlist: `POST $API/publish/{slug}/access/invites` with `{"emails":["person@example.com"]}`. Read `notifications`. When `notifications.queued` exists, `sent` means the provider reported delivery and `queued` means provider submission only. Inbox delivery remains unverified. Separate `queued`, `failed` and `skipped` (`not_allowed`: outside the allowlist; `rate_limited`: that address already got 3 invite emails for this Site in the last 24 hours). A successful access update alone confirms no delivery. Domain rules do not send invites.
 
 For a new protected Site, `ship.sh --access password|restricted` sets access before any content upload (`publish` skill). Republishing with `ship.sh` keeps an existing lead gate.
 

@@ -20,6 +20,12 @@ For an offline request, skip all setup steps and use the publish skill with `--d
 
 Say the four Permissions facts above in the person's language. Then start sign-in for the MCP server `cresa-one` at `https://mcp.cresa.one/mcp` (Streamable HTTP). Claude Code uses `/mcp`. Codex and Cursor ask on the first call. The flow emails a cresa.one code, then asks for read-only or full access. Stop if a prompt asks for an API key, client secret, or a pasted access token. Credentials stay in the client's sign-in store.
 
+**Grok Bot** can list skills without tools. In Connect Apps, inspect the connector separately. If absent, use **Add a custom connector** with the Remote URL `https://mcp.cresa.one/mcp`. Check the client name and callback with the user before granting access. Confirm `show_site`, `ShowContent` and `manage_files` appear in a fresh chat.
+
+**Perplexity** manages uploaded skills and remote connectors separately. If a selected plugin is unavailable, check the installed list and remove its selection from the chat. Reuse a working connector. If missing, use **Add MCP connector** with `https://mcp.cresa.one/mcp`. Select the connected entry in a new thread and confirm `show_site` is available.
+
+For either client, verify read-only access with `show_site` for a user-specified Site, or list recent Sites with `show_site({})` if account access was requested. Report skills, authorization, successful tool calls and visible cards separately. If a host returns JSON without a card, summarize it in text. Never publish, upload or change permissions as a connection test.
+
 Read `{core}/SKILL.md` section "Remote MCP server" and the MCP resource `cresa://guide` before the first `execute`. Sensitive tools still wait for the person to approve them.
 
 ### 2. Publish one real Site

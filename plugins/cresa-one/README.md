@@ -142,6 +142,16 @@ For clients that accept a portable ZIP, put `portable/plugin.json` and `portable
 
 The standalone hosted installers (`install.sh`, `install.ps1`) manage a separate skill installation and do not update plugin caches.
 
+### Other clients
+
+**Grok Bot** can list skills without tools. In Connect Apps, inspect the connector separately. If absent, use **Add a custom connector** with the Remote URL `https://mcp.cresa.one/mcp`. Check the client name and callback with the user before granting access. Confirm `show_site`, `ShowContent` and `manage_files` appear in a fresh chat.
+
+**Perplexity** manages uploaded skills and remote connectors separately. If a selected plugin is unavailable, check the installed list and remove its selection from the chat. Reuse a working connector. If missing, use **Add MCP connector** with `https://mcp.cresa.one/mcp`. Select the connected entry in a new thread and confirm `show_site` is available.
+
+For either client, verify read-only access with `show_site` for a user-specified Site, or list recent Sites with `show_site({})` if account access was requested. Report skills, authorization, successful tool calls and visible cards separately. If a host returns JSON without a card, summarize it in text. Never publish, upload or change permissions as a connection test.
+
+Maintainers can prepare the skills package with `python3 scripts/sync-skill.py --perplexity-zip /tmp/cresa-one-perplexity.zip`. Use a new output path. The upload contains the skills and setup guide. Adding it does not sign in the remote connector.
+
 ### First-run check
 
 From a checkout of this repo, install the local package, start a new chat, and ask: "Walk me through a first Site: publish it, then update the same link."

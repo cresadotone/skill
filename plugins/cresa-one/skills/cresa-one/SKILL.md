@@ -19,7 +19,7 @@ description: >
 
 # cresa.one
 
-**Skill version: 1.30.0**
+**Skill version: 1.30.1**
 
 On MCP versions before 0.5.0 or when the version is unknown, use the local publishing helpers for file transfers and edits. Always verify the saved file or live page. An upload URL alone proves no transfer. If the API omits `notifications.queued`, report invite delivery unverified even when `sent` lists recipients.
 
@@ -364,7 +364,7 @@ To discard an obsolete upload after owner approval, call `POST /api/v1/publish/{
 
 ## Roll back to an earlier version
 
-When pruning is enabled, the live version, the 10 most recent finalized versions and any finalized version created or last live within 30 days are protected. Older versions, abandoned versions and pending uploads older than 7 days can be permanently removed. List versions before rollback. Keep separate backups. After a bad publish, roll back instead of re-uploading old files:
+When pruning is enabled, the live version, the 25 most recent finalized versions and any finalized version created or last live within 90 days are protected. Older versions, abandoned versions and pending uploads older than 7 days can disappear from history. An admin can restore a removed version for 168 hours before permanent cleanup. List versions before rollback. Keep separate backups. After a bad publish, roll back instead of re-uploading old files:
 
 ```bash
 curl -sS "https://cresa.one/api/v1/publish/{slug}/versions" \

@@ -6,15 +6,15 @@
     "url": "https://cresa.one"
   },
   "description": "Publish Sites with verified access, metadata, and share cards; manage, roll back, health-check, and protect them with lead capture, tracked links, and viewer comments. Store private files in account-owned Drives. Focused skills plus shared helpers and templates. Connects the remote MCP server.",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "metadata": {
     "description": "Publish Sites with verified access, metadata, and share cards; manage, roll back, health-check, and protect them with lead capture, tracked links, and viewer comments. Store private files in account-owned Drives. Focused skills plus shared helpers and templates. Connects the remote MCP server.",
-    "version": "0.12.1"
+    "version": "0.12.2"
   },
   "plugins": [
     {
       "name": "cresa-one",
-      "version": "0.12.1",
+      "version": "0.12.2",
       "description": "Publish Sites with verified access, metadata, and share cards; manage, roll back, health-check, and protect them with lead capture, tracked links, and viewer comments. Store private files in account-owned Drives. Focused skills plus shared helpers and templates. Connects the remote MCP server.",
       "author": {
         "name": "cresa.one",
@@ -56,7 +56,7 @@
       "strict": true,
       "defaultEnabled": true,
       "metadata": {
-        "skillVersion": "1.30.0",
+        "skillVersion": "1.30.1",
         "interface": {
           "displayName": "cresa.one",
           "shortDescription": "Publish Sites and Drives.",

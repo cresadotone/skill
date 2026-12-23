@@ -78,7 +78,7 @@ From a checkout of this repo, copy `plugins/cresa-one` to `~/.cursor/plugins/loc
 
 Claude Code and Codex marketplaces install the same self-contained `plugins/cresa-one/` package. It includes the canonical skill and runtime under `skills/cresa-one/`, the focused skills beside it (each one `SKILL.md` that runs `../cresa-one/scripts/`), matching assets, a plugin-specific status command, and the remote MCP server. Plugin release metadata lives in [plugin.config.json](plugin.config.json); skill versions are tracked separately.
 
-The focused skills ship only in the plugin. The standalone channels below install the single `cresa-one` skill, which already covers every workflow: archives, Hermes, and uploaded skills hold one skill folder and cannot reach a sibling runtime.
+`npx skills add` can install the same focused skills without the plugin, named `cresa-one-publish`, `cresa-one-drive`, and so on so they never replace your own skills. The other standalone channels below install the single `cresa-one` skill, which already covers every workflow: archives, Hermes, and uploaded skills hold one skill folder and cannot reach a sibling runtime.
 
 ### Test a local checkout
 
@@ -96,11 +96,21 @@ Local renders of the actual bundled templates; example data is labeled. [Full pl
 
 ## Standalone skill install
 
+All 11 skills, the core one and ten focused ones:
+
+```bash
+npx skills add cresadotone/skill --skill "*" -g
+```
+
+Only the core skill, which covers every workflow by itself:
+
 ```bash
 npx skills add cresadotone/skill --skill cresa-one -g
 ```
 
-Or without npm, on macOS and Linux:
+Update whatever you installed with `npx skills update -g`. The focused skills need the core skill beside them. If you already use the plugin, skip this section: it includes all 11, and installing both lists each one twice. The standalone skills do not add the remote MCP server; see [Remote MCP server](#remote-mcp-server).
+
+Or the core skill without npm, on macOS and Linux:
 
 ```bash
 curl -fsSL https://cresa.one/install.sh | bash

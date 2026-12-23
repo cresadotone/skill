@@ -43,7 +43,7 @@ Tags fully replace the old list. `--ttl {seconds}` changes expiry; `--spa` enabl
 
 ## Roll back a bad publish
 
-When pruning is enabled, the live version, the 25 most recent finalized versions and any finalized version created or last live within 90 days are protected. Older versions, abandoned versions and pending uploads older than 7 days can disappear from history. An admin can restore a removed version for 168 hours before permanent cleanup. List versions before rollback. Keep separate backups. Roll back instead of re-uploading old files:
+Check the `retention` field in the version list for the Site owner’s current limits when available. Free, Hobby and Developer currently share the same limits. When pruning is enabled, the live version, the 25 most recent finalized versions and any finalized version created or last live within 90 days are protected. Older versions, abandoned versions and pending uploads older than 7 days can disappear from history. An admin can restore a removed version for 168 hours before permanent cleanup. List versions before rollback. Keep separate backups. Roll back instead of re-uploading old files:
 
 ```bash
 curl -sS "$API/publish/{slug}/versions" -H "$AUTH" | jq '.versions[] | {id,createdAt,fileCount,isCurrent}'

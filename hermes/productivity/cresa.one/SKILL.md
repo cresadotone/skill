@@ -14,7 +14,7 @@ description: >
   to "password protect this site", "make this site private", "share this
   site with only certain people", "collect emails before viewing", "who viewed
   my site", "roll back my site", or "act on viewer comments".
-version: 1.30.1
+version: 1.30.2
 author: cresa.one
 license: MIT
 prerequisites:
@@ -345,7 +345,7 @@ To discard an obsolete upload after owner approval, call `POST /api/v1/publish/{
 
 ## Roll back to an earlier version
 
-When pruning is enabled, the live version, the 25 most recent finalized versions and any finalized version created or last live within 90 days are protected. Older versions, abandoned versions and pending uploads older than 7 days can disappear from history. An admin can restore a removed version for 168 hours before permanent cleanup. List versions before rollback. Keep separate backups. After a bad publish, roll back instead of re-uploading old files:
+Check the `retention` field in the version list for the Site owner’s current limits when available. Free, Hobby and Developer currently share the same limits. When pruning is enabled, the live version, the 25 most recent finalized versions and any finalized version created or last live within 90 days are protected. Older versions, abandoned versions and pending uploads older than 7 days can disappear from history. An admin can restore a removed version for 168 hours before permanent cleanup. List versions before rollback. Keep separate backups. After a bad publish, roll back instead of re-uploading old files:
 
 ```bash
 curl -sS "https://cresa.one/api/v1/publish/{slug}/versions" \
